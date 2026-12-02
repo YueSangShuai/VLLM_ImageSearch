@@ -106,3 +106,12 @@ venv/
 .cache/
 *.log
 .DS_Store
+
+# ============================================================
+# 追加（2026-12-01）：vit_align 生成物 / 板端告警拉回数据（隐私）
+# ============================================================
+/vit_align/logs/
+/vit_align/data/json_mars_zh/
+/web_vllm_rknn/scripts/deploy/board_pull/
+/web_vllm_rknn/scripts/deploy/alerts_verify/
+/web_vllm_rknn/scripts/deploy/alerts_verify_result/**/*.jpg
