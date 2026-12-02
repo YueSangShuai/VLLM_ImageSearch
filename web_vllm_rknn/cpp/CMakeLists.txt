@@ -47,6 +47,9 @@ add_executable(web_vllm_rknn
     src/matcher.cpp
     src/stream_processor.cpp
     src/monitor.cpp
+    src/image_embedder.cpp
+    src/gallery.cpp
+    src/search_service.cpp
     src/server.cpp
 )
 

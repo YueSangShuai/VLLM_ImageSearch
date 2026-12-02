@@ -36,6 +36,10 @@ public:
     // -1 = 该设备没有在跑常驻拉流（未监控/oneshot/还没出过帧）→ 心跳循环回退 RTSP 探测
     int64_t frameHeartbeatAge(const std::string & device_id);
 
+    // 文搜图借用共享单例（同 Matcher 的用法）：不重复加载任何模型
+    VlmDescriber * describer() { return describer_.get(); }
+    TextEmbedder * embedder() { return embedder_.get(); }
+
 private:
     void handleAlert(const json & alert);   // 对应 handle_alert：prepend_alert
 

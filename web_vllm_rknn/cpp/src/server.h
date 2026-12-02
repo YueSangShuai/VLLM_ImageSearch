@@ -3,6 +3,7 @@
 #include "config.h"
 #include "json_store.h"
 #include "monitor.h"
+#include "search_service.h"
 
 #include "httplib.h"
 
@@ -16,7 +17,8 @@
 
 class Server {
 public:
-    Server(const Config & cfg, Monitor * monitor);
+    // search 可为 nullptr（文搜图禁用/头缺失）：/api/search 回 503，/search 页照常可开
+    Server(const Config & cfg, Monitor * monitor, SearchService * search = nullptr);
     ~Server();
 
     void run();    // 阻塞监听（内部先启动心跳线程）
@@ -40,6 +42,7 @@ private:
 
     Config cfg_;
     Monitor * monitor_;
+    SearchService * search_ = nullptr;
     httplib::Server svr_;
     std::atomic<bool> hb_running_{false};
     std::thread hb_;

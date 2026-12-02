@@ -98,7 +98,8 @@ Config Config::load() {
     // 实际部署由 run_web_rk.sh 注入中文提示词
     std::string desc_prompt = getenv_str("VLM_DESCRIPTION_PROMPT",
         "Describe the pedestrian in the image in detail, including gender, age range, "
-        "view direction, clothing, colors, carried objects, and other visible attributes.");
+        "view direction, clothing, colors, carried objects, current actions/behavior "
+        "(e.g. walking, standing, talking on the phone, carrying a bag), and other visible attributes.");
     c.description_prompt = strip_image_placeholder(desc_prompt);
 
     c.vlm_max_new_tokens = (int)getenv_int("VLM_MAX_NEW_TOKENS", 120);
@@ -126,6 +127,20 @@ Config Config::load() {
     c.debug_capture = getenv_bool("VLM_DEBUG_CAPTURE", false);
     c.debug_log_max = (int)getenv_int("VLM_DEBUG_LOG_MAX", 0);
     c.yolo_onnx_path = getenv_str("DETECTOR_ONNX_PATH", models_dir + "/onnx/yolov8n-dyn.onnx");
+
+    // 文搜图（/search 页 + /api/search）：上线头来自 vit_align runs/mars_zh300，
+    // VPROJ_HEAD_PATH=off 显式禁用（与 attr_head/reranker 同款哨兵惯例）
+    c.search_enabled = getenv_bool("SEARCH_ENABLED", true);
+    c.vproj_head_path = getenv_str("VPROJ_HEAD_PATH", models_dir + "/vproj_head.bin");
+    if (c.vproj_head_path == "off") c.vproj_head_path.clear();
+    c.gallery_dirs = getenv_str("GALLERY_DIRS", "debug_images");
+    c.gallery_cache_dir = getenv_str("GALLERY_CACHE_DIR", c.data_dir + "/gallery_search");
+    c.search_topk = (int)getenv_int("SEARCH_TOPK", 10);
+    c.search_scan_interval_sec = (int)getenv_int("SEARCH_SCAN_INTERVAL_SEC", 120);
+    c.search_build_batch = (int)getenv_int("SEARCH_BUILD_BATCH", 32);
+    c.search_build_sleep_ms = (int)getenv_int("SEARCH_BUILD_SLEEP_MS", 500);
+    // 注意：默认必须为空（doc 空间对齐）。setenv 官方前缀会让中文 t2i R@1 从 0.38 掉到 0.22。
+    c.search_query_prefix = getenv_str("SEARCH_QUERY_PREFIX", "");
 
     return c;
 }

@@ -57,5 +57,18 @@ struct Config {
     float det_conf = 0.5f;
     float det_iou = 0.7f;
 
+    // 文搜图（vit_align 双塔：视觉塔复用 describer + VPROJ1 头；文本塔复用 BGE + text_proj）
+    bool search_enabled = true;              // SEARCH_ENABLED；关=路由 503、建库线程不启
+    std::string vproj_head_path;             // VPROJ_HEAD_PATH；"off"=禁用；加载失败仅降级
+    std::string gallery_dirs;                // GALLERY_DIRS：逗号分隔，data_dir 下目录名（tag=目录名）
+    std::string gallery_cache_dir;           // GALLERY_CACHE_DIR：manifest.json + vectors.bin
+    int search_topk = 10;                    // SEARCH_TOPK：请求未带 topk 时的默认
+    int search_scan_interval_sec = 120;      // 空闲时的增量扫描周期
+    int search_build_batch = 32;             // 每轮最多编码张数（让出 NPU）
+    int search_build_sleep_ms = 500;         // 每张之间的间隔
+    // 查询前缀：必须为空（训练对齐 BGE doc 空间，加前缀 t2i R@1 腰斩）；
+    // 仅作板端 A/B 逃生门，默认空串。
+    std::string search_query_prefix;
+
     static Config load();
 };

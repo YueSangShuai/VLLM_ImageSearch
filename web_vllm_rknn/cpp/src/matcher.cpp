@@ -402,6 +402,9 @@ json Matcher::match(const ImageRGB & image) {
         double rerank_p = -1.0;
         if (rerank_thr > 0) d["rerank_threshold"] = round4(rerank_thr);
         if (reranker_ && reranker_->ok() && rerank_thr > 0 && passed) {
+            // Reranker 是独立 rkllm 实例，必须过 describer 的 NPU 门：与 VLM 生成/
+            // 建库 visionPool 并发提交会挂死 rknpu 驱动（见 vlm_describer.h npuGate 注释）。
+            std::lock_guard<std::mutex> npu_lk(vlm_->npuGate());
             rerank_p = reranker_->rerank(best_positive_text, description);
             rerank_checked = true;
             d["rerank_score"] = rerank_p >= 0 ? json(round4(rerank_p)) : json();

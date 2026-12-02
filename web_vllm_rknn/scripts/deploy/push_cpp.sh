@@ -9,6 +9,7 @@ O=output_cpp
 # 线上目录 2026-11 起为 /home/web_vllm_rknn（旧 ~/output_cpp 已废弃）
 for pair in \
   "$O/models/yolov8n_640_rk3588.rknn:/home/web_vllm_rknn/models/yolov8n_640_rk3588.rknn" \
+  "$O/models/vproj_head.bin:/home/web_vllm_rknn/models/vproj_head.bin" \
   "$O/web_vllm_rknn:/home/web_vllm_rknn/web_vllm_rknn" \
   "$O/bench_models:/home/web_vllm_rknn/bench_models"
 do
@@ -18,6 +19,6 @@ do
     && echo "pushed $(basename "$src")" || echo "FAIL $(basename "$src")"
 done
 echo "== board md5"
-timeout 30 python3 "$PY/ssh_pi.py" 'cd /home/web_vllm_rknn && md5sum web_vllm_rknn bench_models models/yolov8n_640_rk3588.rknn'
+timeout 30 python3 "$PY/ssh_pi.py" 'cd /home/web_vllm_rknn && md5sum web_vllm_rknn bench_models models/yolov8n_640_rk3588.rknn models/vproj_head.bin'
 echo "== host md5"
-md5sum "$O/web_vllm_rknn" "$O/bench_models" "$O/models/yolov8n_640_rk3588.rknn"
+md5sum "$O/web_vllm_rknn" "$O/bench_models" "$O/models/yolov8n_640_rk3588.rknn" "$O/models/vproj_head.bin"

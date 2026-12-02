@@ -35,6 +35,20 @@ public:
     void setAttrHead(const std::string & path);
     bool attrHeadReady() const;
 
+    // 文搜图建库：图像 → 固定分辨率（expand2square+resize，训练口径）→ 视觉塔
+    // → 段 0 mean-pool 出 embed_size 维特征（不做投影，ProjMLP 由调用方叠加）。
+    // 与 describe() 共用 mu_：NPU 串行，只应被后台建库线程调用（查询路径不碰 NPU）。
+    bool visionPool(const ImageRGB & img, std::vector<float> * pooled);
+
+    // 视觉塔输出 embedding 维度（embed_size）；0 = 视觉塔未就绪
+    int visionEmbedDim() const;
+
+    // 全局 NPU 门：describe/visionPool 在 mu_ 内提交 rknn/rkllm 任务。
+    // 其他任何直接提交 NPU 的调用（如 Reranker 的独立 rkllm 实例）必须持此锁提交——
+    // rkllm 实例与 rknn 视觉 context 并发提交会触发 rknpu 驱动挂死
+    // （线程 D 死在 rknpu_submit_ioctl、devfreq 钉 100%、无超时兜底、只能重启，2026-11-27 板上实锤）。
+    std::mutex & npuGate() { return mu_; }
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

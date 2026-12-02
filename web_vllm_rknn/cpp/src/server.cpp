@@ -148,6 +148,17 @@ static void injectDebugNavLink(std::string & html) {
     html.insert(a, "\n            <a href=\"/debug\" class=\"nav-link\">调试捕获</a>");
 }
 
+// 「行人文搜」入口常驻注入所有页面导航（debug/filters/search 自含页也注入，
+// search 页自身除外；导航注入在 applyPrefix 之前，链接自动吃到前缀重写）
+static void injectSearchNavLink(std::string & html) {
+    size_t nav = html.find("</nav>");
+    if (nav == std::string::npos) return;
+    size_t a = html.rfind("</a>", nav);
+    if (a == std::string::npos) return;
+    a += 4;
+    html.insert(a, "\n            <a href=\"/search\" class=\"nav-link\">行人文搜</a>");
+}
+
 // 「区域与过滤」为 rknn 特有页（框选 ROI/朝向过滤/低质量阈值），常驻注入导航
 static void injectFiltersNavLink(std::string & html) {
     size_t nav = html.find("</nav>");
@@ -159,9 +170,9 @@ static void injectFiltersNavLink(std::string & html) {
 }
 
 // 平台更名：共享模板标题/导航仍叫「多模态大模型文搜实测平台」，本平台下发时整体替换为
-// 「多模态大模型文本布控平台」（模板与 web_vllm_cpp 共用、模板源不动；UTF-8 按字节整词替换）
+// 「多模态大模型图文实测平台」（模板与 web_vllm_cpp 共用、模板源不动；UTF-8 按字节整词替换）
 static void renamePlatform(std::string & html) {
-    static const std::string from = "多模态大模型文搜实测平台", to = "多模态大模型文本布控平台";
+    static const std::string from = "多模态大模型文搜实测平台", to = "多模态大模型图文实测平台";
     for (size_t pos = 0; (pos = html.find(from, pos)) != std::string::npos; pos += to.size())
         html.replace(pos, from.size(), to);
 }
@@ -349,7 +360,8 @@ static std::string test_rtsp_connection(const json & device) {
 
 // ==================== Server ====================
 
-Server::Server(const Config & cfg, Monitor * monitor) : cfg_(cfg), monitor_(monitor) {
+Server::Server(const Config & cfg, Monitor * monitor, SearchService * search)
+    : cfg_(cfg), monitor_(monitor), search_(search) {
     // flask-cors 全局允许跨域
     svr_.set_default_headers({{"Access-Control-Allow-Origin", "*"}});
     setup_routes();   // 并发任务队列（ThreadPool）在 setup_routes 里配置
@@ -438,7 +450,7 @@ void Server::heartbeat_loop() {
 void Server::applyPrefix(std::string &body) const {
     if (cfg_.url_prefix.empty()) return;
     static const char *roots[] = {"/api/", "/data/", "/static/", "/debug", "/filters",
-                                  "/devices", "/rules", "/alerts"};
+                                  "/devices", "/rules", "/alerts", "/search"};
     auto replace_all = [](std::string &s, const std::string &from, const std::string &to) {
         for (size_t pos = 0; (pos = s.find(from, pos)) != std::string::npos; pos += to.size())
             s.replace(pos, from.size(), to);
@@ -470,7 +482,8 @@ void Server::setup_routes() {
             // 裸页面地址 + 浏览器导航请求（Accept 含 text/html）→ 302 到带前缀形态，
             // 地址栏统一成 http://<板>:5003/x-search/…。/api/、/static/、/data/ 不跳：
             // 本机 curl 脚本与老书签照常兼容（curl 默认不跟 302，绝不能把它卷进来）
-            static const char *pages[] = {"/", "/devices", "/rules", "/alerts", "/debug", "/filters"};
+            static const char *pages[] = {"/", "/devices", "/rules", "/alerts", "/debug",
+                                          "/filters", "/search"};
             for (const char *pg : pages) {
                 if (r.path == pg && req.get_header_value("Accept").find("text/html") != std::string::npos) {
                     res.status = 302;
@@ -504,6 +517,8 @@ void Server::setup_routes() {
             if (cfg_.debug_capture && name != "debug") injectDebugNavLink(html);
             // debug/filters 是 rknn 特有页、自带完整导航，不重复注入
             if (name != "debug" && name != "filters") injectFiltersNavLink(html);
+            // 文搜图入口注入所有页面（search 页自身除外）
+            if (name != "search") injectSearchNavLink(html);
             // 硬件信息卡片（芯片/内存/NPU 实时）只注入首页
             if (name == "index") injectSystemPanel(html);
             applyPrefix(html);   // 导航注入之后再重写绝对路径，注入的链接一并带上前缀
@@ -516,6 +531,7 @@ void Server::setup_routes() {
     svr_.Get("/alerts", page("alerts"));
     svr_.Get("/debug", page("debug"));
     svr_.Get("/filters", page("filters"));
+    svr_.Get("/search", page("search"));
 
     // 静态资源：/static/<path> -> static_dir/static/<path>
     svr_.Get("/static/(.*)", [this](const httplib::Request & req, httplib::Response & res) {
@@ -840,6 +856,62 @@ void Server::setup_routes() {
         if (body.empty()) { res.status = 404; return; }
         res.set_header("Cache-Control", "public, max-age=3600");
         res.set_content(body, "image/jpeg");
+    });
+
+    // ==================== 文搜图（vit_align 双塔，见 cpp/src/search_service.h） ====================
+    svr_.Post("/api/search", [this](const httplib::Request & req, httplib::Response & res) {
+        if (!search_ || !search_->ready()) {
+            res_json(res, {{"success", false},
+                           {"error", "文搜未启用或 vproj_head 未加载"}}, 503);
+            return;
+        }
+        json data = parse_body(req);
+        std::string text = body_str(data, "text");
+        // 去空白后判空
+        text.erase(0, text.find_first_not_of(" \t\r\n"));
+        if (text.empty()) {
+            res_json(res, {{"success", false}, {"error", "text 不能为空"}}, 400);
+            return;
+        }
+        int topk = (int)body_num(data, "topk", cfg_.search_topk);
+        if (topk < 1) topk = 1;
+        if (topk > 50) topk = 50;
+        // 分数阈值（余弦相似度，板端当前分布有效区约 0.19~0.21）：0/缺省=不过滤
+        double min_score = body_num(data, "min_score", 0);
+        if (min_score < 0) min_score = 0;
+        auto t0 = std::chrono::steady_clock::now();
+        auto hits = search_->search(text, topk, min_score);
+        int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::steady_clock::now() - t0).count();
+        json results = json::array();
+        for (auto &[file, score] : hits)
+            results.push_back({{"file", file}, {"url", "/data/" + file},
+                               {"score", score}});
+        res_json(res, {{"success", true}, {"text", text}, {"results", results},
+                       {"min_score", min_score}, {"elapsed_ms", ms},
+                       {"gallery_size", search_->statusJson()["gallery_size"]},
+                       {"building", search_->building()}});
+    });
+
+    svr_.Post("/api/search/rebuild", [this](const httplib::Request &, httplib::Response & res) {
+        if (!search_ || !search_->ready()) {
+            res_json(res, {{"success", false}, {"error", "文搜未启用"}}, 503);
+            return;
+        }
+        if (search_->building()) {
+            res_json(res, {{"success", false}, {"error", "建库正在进行中"}}, 409);
+            return;
+        }
+        search_->triggerBuild();
+        res_json(res, {{"success", true}, {"message", "已触发全量补建（后台排队执行）"}});
+    });
+
+    svr_.Get("/api/search/status", [this](const httplib::Request &, httplib::Response & res) {
+        if (!search_) {
+            res_json(res, {{"enabled", false}, {"ready", false}});
+            return;
+        }
+        res_json(res, search_->statusJson());
     });
 
     // ==================== 监控状态 ====================

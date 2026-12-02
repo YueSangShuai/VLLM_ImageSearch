@@ -135,6 +135,39 @@ void VlmDescriber::setAttrHead(const std::string & path) {
 
 bool VlmDescriber::attrHeadReady() const { return impl_->head.ready(); }
 
+int VlmDescriber::visionEmbedDim() const {
+    return impl_->ready ? impl_->vision.model_embed_size : 0;
+}
+
+bool VlmDescriber::visionPool(const ImageRGB & img, std::vector<float> * pooled) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (!impl_->ready || !pooled) return false;
+
+    // 训练端固定口径（vit_align/core/vision.py）：等比扩方(灰边 127) → 双线性 448。
+    // 与 attr_pad 启用时的 describe() 预处理一致；224×224 方形 roi 时扩方为 no-op。
+    ImageRGB resized = resize_bilinear(expand2square(img), impl_->model_w, impl_->model_h);
+    if (resized.rgb.size() != (size_t)impl_->model_w * impl_->model_h * 3) return false;
+
+    if (run_imgenc(&impl_->vision, resized.rgb.data(), impl_->embed.data()) != 0) {
+        fprintf(stderr, "run_imgenc fail (visionPool)\n");
+        return false;
+    }
+
+    // 段 0 = main（merger 主输出），token 步长 n_output*embed_size；mean-pool 对齐
+    // vit_align 训练特征口径（与 AttrHead::run 同款布局解析）
+    const int es = impl_->vision.model_embed_size;
+    const int n_tok = (int)impl_->n_image_tokens;
+    const int n_out = (int)impl_->vision.io_num.n_output;
+    pooled->assign((size_t)es, 0.0f);
+    for (int t = 0; t < n_tok; t++) {
+        const float * seg = impl_->embed.data() + ((size_t)t * n_out) * es;
+        for (int d = 0; d < es; d++) (*pooled)[d] += seg[d];
+    }
+    const float inv = 1.0f / (float)n_tok;
+    for (auto & v : *pooled) v *= inv;
+    return true;
+}
+
 std::string VlmDescriber::describe(const ImageRGB & img, const std::string & prompt,
                                    int max_new_tokens, double temperature,
                                    double repetition_penalty,
