@@ -1,0 +1,53 @@
+# vit_align × MARS 中文大库配置
+# 数据：data/make_mars_zh_json.py 产物（train 635万 / test 12.7万，中文描述，
+#       split 与 MARS configs/PS_cuhk_pedes.yaml 完全一致）
+# 架构与最佳变体同 tp600：hidden1024 + text_proj 轻投影
+
+vision:
+  model_path: /home/yuesang/.cache/huggingface/hub/models--Qwen--Qwen3-VL-2B-Instruct/snapshots/89644892e4d85e24eaac8bacfd4f463576704203
+  size: 448
+  feat_dim: 2048
+
+text:
+  model_path: /data/yuesang/LLM/FG-CLIP/models/bge-small-zh-v1.5
+  feat_dim: 512
+  max_length: 128
+  query_prefix: "为这个句子生成表示以用于检索相关文章："
+  live: false            # false=读 mtrain_t/mtest_t 缓存（run_mars_zh.sh 会自动提取）；true=现场推理免落盘
+
+head:
+  hidden: 1024
+  out_dim: 512
+  init_logit_scale: 10.0
+  text_proj: true
+
+data:
+  root: /data/yuesang/person_data
+  json_dir: data/json_mars_zh   # 13 个中文 json（MARS *_zh.json 拷贝，text_path 已指中文）
+  # split 与 MARS configs/PS_cuhk_pedes.yaml 一致；条目不含内联 caption，
+  # 描述由 dataset.build_index 自动从 text_path 文件读取
+  train_jsons: [
+    SYNTH_train_zh.json, MARS_val_zh.json, MARS_train_zh.json,
+    PAB_val_zh.json, PAB_train_zh.json, PA100K_train_zh.json,
+    19w_train_zh.json, T4V1_train_zh.json, T4V2_train_zh.json,
+  ]
+  test_jsons: [
+    PA100K_test_zh.json, PA100K_val_zh.json, 19w_val_zh.json, T4V1_val_zh.json,
+  ]
+
+train:
+  img_cache: cache/mtrain_i_*
+  txt_cache: cache/mtrain_t_*
+  batch_size: 4096              # 大库加大 batch
+  epochs: 300                   # 635万对/epoch≈1600步、仅~18s，拉满找真实天花板（eval_every 稀疏化防评估占大头）
+  lr: 0.002
+  weight_decay: 0.0001
+  warmup_steps: 2000
+  num_workers: 0
+  multi_positive: true          # 同 id 多图互为正例（SYNTH/pa100k 均有多图）
+  eval_every: 5               # 单次 eval ~1min（127k×127k 分块），300ep 下 60 次评估占比合理
+  runs_dir: runs
+
+eval:
+  img_cache: cache/mtest_i_*
+  txt_cache: cache/mtest_t_c*

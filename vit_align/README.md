@@ -20,24 +20,36 @@ BGE 非对称检索语义一致。
 
 ```bash
 bash scripts/make_json.sh              # CUHK-PEDES -> data/json/{train,test}.json
-python text.py --selfcheck             # HF BGE vs 生产 ONNX 一致性（应 PASS）
+python -m core.text --selfcheck        # HF BGE vs 生产 ONNX 一致性（应 PASS）
 bash scripts/extract.sh                # 冻结主干离线提特征（.done 断点续提）
 bash scripts/train.sh                  # 训 MLP（吃缓存矩阵，单卡几分钟）
 bash scripts/eval.sh                   # i2t/t2i R@1/5/10+mAP + 导出 bin + 零差校验
 ```
 
-配置都在 `configs/default.yaml`（权重路径、维度、超参、前缀）。
+配置都在 `configs/`（权重路径、维度、超参、前缀；mars_zh 大库用 `mars_zh.yaml`）。
 
-## 目录
+## 目录结构
 
-| 文件 | 职责 |
-|---|---|
-| `vision.py` / `extract_image_feats.py` | 视觉塔加载（移植 qwen_classifer）+ 分块提特征缓存 |
-| `text.py` / `extract_text_feats.py` | BGE 文本塔（CLS+L2，sentence_bert_config 小写口径）+ caption 缓存；`--prefix` 出查询版 |
-| `data/make_cuhk_json.py` | 扫 `imgs/{train,test}_query` 的 pXXXX_sYYYY.jpg + 同名 .txt 生成条目 json |
-| `model.py` `loss.py` `train.py` `eval.py` | ProjMLP + 对称 InfoNCE（可开同 id 多正例）+ 训练/评估 |
-| `export_head.py` | MLP → vproj_head.bin（含 `--verify` numpy 复刻零差校验） |
-| `metrics.py` | Recall@K / mAP（按 id 判相关） |
+```
+vit_align/
+├── common.py      # 配置加载/随机种子/json 读取/缓存分块工具（路径 ROOT 解析在此）
+├── train.py       # 训练入口（python train.py --config ...）
+├── eval.py        # 评估入口（python eval.py --ckpt ...）
+├── core/          # 模型组件库（import only；自检用 python -m core.text）
+│   ├── model.py       # ProjMLP（+text_proj 轻投影）与 load_model
+│   ├── text.py        # BGE 文本塔：CLS+L2、sentence_bert_config 小写口径、live_encode
+│   ├── vision.py      # Qwen3-VL 视觉塔加载 + mean-pool 提特征
+│   ├── loss.py        # 对称 InfoNCE（可开同 id 多正例）
+│   └── metrics.py     # Recall@K / mAP（按 id 判相关）
+├── data/          # 数据管道：dataset.py（json->pairs 索引）、make_*_json.py、json*/
+├── tools/         # 一次性入口脚本（目录内有 sys.path shim，可直接 python tools/x.py）
+│   ├── extract_image_feats.py   # 视觉塔分块提特征缓存
+│   ├── extract_text_feats.py    # BGE caption 缓存；--prefix 出查询版
+│   ├── convert_qwen_cache.py    # 复用 qwen_classifer 旧图像特征 -> 本框架缓存格式
+│   └── export_head.py           # MLP -> vproj_head.bin（--verify numpy 复刻零差校验）
+├── configs/  scripts/  models/（导出 bin）  logs/
+└── cache/  runs/（运行时生成）
+```
 
 ## 首轮实验结果（CUHK-PEDES，2026-11-24）
 

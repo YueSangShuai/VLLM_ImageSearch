@@ -13,11 +13,10 @@ import os
 
 import torch
 
-from common import abspath, load_config
+from common import abspath, load_config, stack_cache
+from core.metrics import recall_ap_from_emb
+from core.model import load_model
 from data.dataset import build_index
-from metrics import recall_ap_chunked
-from model import load_model
-from train import stack_cache
 
 
 def main():
@@ -36,26 +35,38 @@ def main():
               f"t2i R@1 {ck['t2i']['R@1']:.4f}")
 
     json_dir = abspath(cfg["data"]["json_dir"])
-    entries, caps, cap_ids, _ = build_index([os.path.join(json_dir, "test.json")])
+    tj = cfg["data"].get("test_jsons", "test.json")
+    tj = tj if isinstance(tj, list) else [tj]
+    entries, caps, cap_ids, _ = build_index([os.path.join(json_dir, x) for x in tj])
     img_x, img_ids = stack_cache(cfg["eval"]["img_cache"], cfg["vision"]["feat_dim"])
-    txt_x, _ = stack_cache(cfg["eval"]["txt_cache"], cfg["text"]["feat_dim"])
+    live_txt = str(cfg["text"].get("live", False)).lower() == "true"
+    if live_txt:
+        from core.text import live_encode
+        txt_x = live_encode(caps, cfg["text"])
+    else:
+        txt_x, _ = stack_cache(cfg["eval"]["txt_cache"], cfg["text"]["feat_dim"])
     assert img_x.shape[0] == len(entries) and txt_x.shape[0] == len(caps)
 
     img_ids, cap_ids = img_ids.to(device), cap_ids.to(device)
     with torch.no_grad():
         img = model.encode_image(img_x.to(device))
         txt = model.encode_text(txt_x.to(device))
-        i2t = recall_ap_chunked(img @ txt.t(), img_ids, cap_ids)
-        t2i = recall_ap_chunked(txt @ img.t(), cap_ids, img_ids)
+        i2t = recall_ap_from_emb(img, txt, img_ids, cap_ids)
+        t2i = recall_ap_from_emb(txt, img, cap_ids, img_ids)
     print(f"[无前缀] i2t: " + "  ".join(f"{k} {v:.4f}" for k, v in i2t.items()))
     print(f"[无前缀] t2i: " + "  ".join(f"{k} {v:.4f}" for k, v in t2i.items()))
 
+    qx = None
     if args.prefix_cache:
         qx, _ = stack_cache(args.prefix_cache, cfg["text"]["feat_dim"])
         assert qx.shape[0] == len(caps), "前缀缓存与 test.json caption 数不一致"
+    elif live_txt:                      # live 模式：前缀 query 也现场推理，免前缀缓存文件
+        from core.text import live_encode
+        qx = live_encode(caps, cfg["text"], prefix=True)
+    if qx is not None:
         with torch.no_grad():
             q = model.encode_text(qx.to(device))
-            t2i_p = recall_ap_chunked(q @ img.t(), cap_ids.to(device), img_ids.to(device))
+            t2i_p = recall_ap_from_emb(q, img, cap_ids.to(device), img_ids.to(device))
         print(f"[加前缀 query] t2i: " + "  ".join(f"{k} {v:.4f}" for k, v in t2i_p.items()))
 
 

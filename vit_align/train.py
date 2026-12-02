@@ -15,24 +15,11 @@ import torch
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import LambdaLR
 
-from common import abspath, expand_cache_paths, load_config, read_chunk, set_seed
+from common import abspath, load_config, set_seed, stack_cache
+from core.loss import info_nce
+from core.metrics import recall_ap_from_emb
+from core.model import ProjMLP
 from data.dataset import PairDataset, build_index
-from loss import info_nce
-from metrics import recall_ap_chunked
-from model import ProjMLP
-
-
-def stack_cache(patterns, want_dim=None):
-    """按文件名序拼接分块 -> feats [N,D] float32, ids [N]。"""
-    feats, ids = [], []
-    for p in expand_cache_paths([patterns] if isinstance(patterns, str) else patterns):
-        d = read_chunk(p)
-        feats.append(d["feats"])
-        ids.append(d["ids"])
-    x = torch.cat(feats)
-    if want_dim and x.shape[1] != want_dim:
-        raise SystemExit(f"缓存维度 {x.shape[1]} != 期望 {want_dim}（{p}）")
-    return x, torch.cat(ids)
 
 
 def evaluate(model, ev, device, ks=(1, 5, 10)):
@@ -42,8 +29,8 @@ def evaluate(model, ev, device, ks=(1, 5, 10)):
         txt = model.encode_text(ev["txt"].to(device))
         img_ids = ev["img_ids"].to(device)
         cap_ids = ev["cap_ids"].to(device)
-        i2t = recall_ap_chunked(img @ txt.t(), img_ids, cap_ids, ks)
-        t2i = recall_ap_chunked(txt @ img.t(), cap_ids, img_ids, ks)
+        i2t = recall_ap_from_emb(img, txt, img_ids, cap_ids, ks)
+        t2i = recall_ap_from_emb(txt, img, cap_ids, img_ids, ks)
     return i2t, t2i
 
 
@@ -68,28 +55,43 @@ def main():
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     json_dir = abspath(cfg["data"]["json_dir"])
-    train_json = [os.path.join(json_dir, "train.json")]
-    test_json = os.path.join(json_dir, "test.json")
+    # json_dir 下按文件名取；train_jsons/test_jsons 可给列表（多数据集），不给则退回 train.json/test.json
+    def _jl(key, default):
+        v = cfg["data"].get(key, default)
+        v = v if isinstance(v, list) else [v]
+        return [os.path.join(json_dir, x) for x in v]
+    train_json = _jl("train_jsons", "train.json")
+    test_json = _jl("test_jsons", "test.json")
 
     # ---- 训练缓存：图像 [Ni,2048]，caption [Nc,512] ----
+    # text.live: true 时文本侧不落盘缓存，启动时用 BGE 现场推理（BGE 冻结，全程等价）
+    live_txt = str(cfg["text"].get("live", False)).lower() == "true"
     entries, captions, cap_ids, pairs = build_index(train_json)
     img_x, img_ids = stack_cache(tcfg["img_cache"], cfg["vision"]["feat_dim"])
-    txt_x, _ = stack_cache(tcfg["txt_cache"], cfg["text"]["feat_dim"])
     if img_x.shape[0] != len(entries):
         raise SystemExit(f"图像缓存 {img_x.shape[0]} != json 条目 {len(entries)}，请先重新提取")
-    if txt_x.shape[0] != len(captions):
-        raise SystemExit(f"文本缓存 {txt_x.shape[0]} != caption 数 {len(captions)}")
+    if live_txt:
+        from core.text import live_encode
+        txt_x = live_encode(captions, cfg["text"])
+    else:
+        txt_x, _ = stack_cache(tcfg["txt_cache"], cfg["text"]["feat_dim"])
+        if txt_x.shape[0] != len(captions):
+            raise SystemExit(f"文本缓存 {txt_x.shape[0]} != caption 数 {len(captions)}")
     ds = PairDataset(img_x.to(device), txt_x.to(device), pairs)
     print(f"train pairs: {len(ds)}  imgs {img_x.shape}  caps {txt_x.shape}")
 
     # ---- 评估缓存（test，doc 无前缀空间） ----
-    t_entries, t_caps, t_cap_ids, _ = build_index([test_json])
+    t_entries, t_caps, t_cap_ids, _ = build_index(test_json)
     t_img, t_img_ids = stack_cache(cfg["eval"]["img_cache"], cfg["vision"]["feat_dim"])
-    t_txt, _ = stack_cache(cfg["eval"]["txt_cache"], cfg["text"]["feat_dim"])
     if t_img.shape[0] != len(t_entries):
         raise SystemExit(f"test 图像缓存 {t_img.shape[0]} != test.json 条目 {len(t_entries)}")
-    if t_txt.shape[0] != len(t_caps):
-        raise SystemExit(f"test 文本缓存 {t_txt.shape[0]} != test caption 数 {len(t_caps)}")
+    if live_txt:
+        from core.text import live_encode
+        t_txt = live_encode(t_caps, cfg["text"])
+    else:
+        t_txt, _ = stack_cache(cfg["eval"]["txt_cache"], cfg["text"]["feat_dim"])
+        if t_txt.shape[0] != len(t_caps):
+            raise SystemExit(f"test 文本缓存 {t_txt.shape[0]} != test caption 数 {len(t_caps)}")
     ev = {"img": t_img, "txt": t_txt, "img_ids": t_img_ids, "cap_ids": t_cap_ids}
     print(f"test imgs {tuple(t_img.shape)}  caps {tuple(t_txt.shape)}")
 
@@ -142,7 +144,7 @@ def main():
         n = max(seen, 1)
         rec = {"epoch": epoch, "loss": tot / max(n, 1), "i2t_acc1": acc_sum / max(n, 1),
                "lr": opt.param_groups[0]["lr"], "logit_scale":
-                   round(float(model.logit_scale.exp().clamp(max=100.0)), 2),
+                   round(float(model.logit_scale.detach().exp().clamp(max=100.0)), 2),
                "sec": round(time.time() - t0, 1)}
 
         if epoch % eval_every == 0 or epoch == epochs:

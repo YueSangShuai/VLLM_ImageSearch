@@ -21,7 +21,11 @@ def build_index(json_paths):
     entries = load_entries(json_paths)
     captions, cap_ids, pairs = [], [], []
     for img_pos, e in enumerate(entries):
-        caps = e.get("captions") or [e["text"]]
+        caps = e.get("captions") or ([e["text"]] if "text" in e else None)
+        if caps is None:  # 未内联：从 text_path 文件读取（MARS 中文 json 格式），整文件为一条描述
+            with open(e["text_path"], "r", encoding="utf-8") as f:
+                cap = " ".join(ln.strip() for ln in f if ln.strip())
+            caps = [cap]
         for txt in caps:
             pairs.append((img_pos, len(captions), int(e["id"])))
             captions.append(txt)

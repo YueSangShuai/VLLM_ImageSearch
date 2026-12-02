@@ -16,8 +16,8 @@
 GELU 用 tanh 近似或与 PyTorch 精确式对齐均可，误差量级 <1e-3（导出校验会给出实测差）。
 
 例：
-    python export_head.py --ckpt runs/full/best.pt --out models/vproj_head.bin
-    python export_head.py --verify --bin models/vproj_head.bin --cache "cache/test_i_*"
+    python tools/export_head.py --ckpt runs/full/best.pt --out models/vproj_head.bin
+    python tools/export_head.py --verify --bin models/vproj_head.bin --cache "cache/test_i_*"
 
 注意：--verify 的 ref 来自 --ckpt，必须与当初导出用的 ckpt/config 一致，
 否则比的是两套权重（报 FAIL 属误用）。
@@ -26,13 +26,18 @@ import argparse
 import glob
 import os
 import struct
+import sys
 
 import numpy as np
 import torch
 import torch.nn.functional as F
 
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # 从 tools/ 下直接运行也能 import 根目录模块
+
 from common import abspath, load_config
-from model import load_model
+from core.model import load_model
 
 MAGIC = b"VPROJ1"
 VERSION = 1
@@ -138,7 +143,7 @@ def main():
     out = abspath(args.out)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     write_bin(out, model, model.in_dim, model.hidden, model.out_dim)
-    print("校验：python export_head.py --verify --bin", out)
+    print("校验：python tools/export_head.py --verify --bin", out)
 
 
 if __name__ == "__main__":

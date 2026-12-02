@@ -5,19 +5,24 @@ caption 顺序 = build_index(json) 展开顺序，训练/评估两侧用同一�
 --prefix 时给每条文本加生产官方 query 前缀（中文查询上线口径），另存一个 name。
 
 例：
-  python extract_text_feats.py --json data/json/train.json --name train_t
-  python extract_text_feats.py --json data/json/test.json  --name test_t
-  python extract_text_feats.py --json data/json/test.json  --name test_t_q --prefix
+  python tools/extract_text_feats.py --json data/json/train.json --name train_t
+  python tools/extract_text_feats.py --json data/json/test.json  --name test_t
+  python tools/extract_text_feats.py --json data/json/test.json  --name test_t_q --prefix
 """
 import argparse
 import json
 import os
+import sys
 
 import torch
 
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # 从 tools/ 下直接运行也能 import 根目录模块
+
 from common import abspath, load_config
+from core.text import BGETextTower
 from data.dataset import build_index
-from text import BGETextTower
 
 
 def main():

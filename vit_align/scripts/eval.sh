@@ -7,6 +7,6 @@ cd "$(dirname "$0")/.."
 CKPT=${1:-runs/full/best.pt}
 CFG=${CFG:-configs/default.yaml}
 "$PY" eval.py --config "$CFG" --ckpt "$CKPT" --prefix-cache cache/test_t_q_*
-"$PY" export_head.py --config "$CFG" --ckpt "$CKPT" --out models/vproj_head.bin
-"$PY" export_head.py --config "$CFG" --verify --bin models/vproj_head.bin --ckpt "$CKPT"
+"$PY" tools/export_head.py --config "$CFG" --ckpt "$CKPT" --out models/vproj_head.bin
+"$PY" tools/export_head.py --config "$CFG" --verify --bin models/vproj_head.bin --ckpt "$CKPT"
 echo "注意：导出含 text_proj 时产物为 models/vproj_head.bin，板端需按 bin 内 has_text_proj 对文本侧补投影"

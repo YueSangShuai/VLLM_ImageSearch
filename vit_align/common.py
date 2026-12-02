@@ -61,3 +61,16 @@ def read_chunk(path):
     d = torch.load(path, map_location="cpu")
     d["feats"] = d["feats"].float()
     return d
+
+
+def stack_cache(patterns, want_dim=None):
+    """按文件名序拼接分块 -> feats [N,D] float32, ids [N]。"""
+    feats, ids = [], []
+    for p in expand_cache_paths([patterns] if isinstance(patterns, str) else patterns):
+        d = read_chunk(p)
+        feats.append(d["feats"])
+        ids.append(d["ids"])
+    x = torch.cat(feats)
+    if want_dim and x.shape[1] != want_dim:
+        raise SystemExit(f"缓存维度 {x.shape[1]} != 期望 {want_dim}（{p}）")
+    return x, torch.cat(ids)

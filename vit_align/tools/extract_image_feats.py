@@ -6,26 +6,29 @@
 顺序与 json 条目顺序一致，训练侧按序拼接。
 
 例：
-  python extract_image_feats.py --json data/json/train.json --name train_i --limit 500
-  python extract_image_feats.py --json data/json/train.json --name train_i
-  python extract_image_feats.py --json data/json/test.json  --name test_i
+  python tools/extract_image_feats.py --json data/json/train.json --name train_i --limit 500
+  python tools/extract_image_feats.py --json data/json/train.json --name train_i
+  python tools/extract_image_feats.py --json data/json/test.json  --name test_i
 """
 import argparse
 import glob
 import json
 import os
 import re
+import sys
 import time
 
 import torch
 from torch.utils.data import DataLoader, Subset
 from tqdm import tqdm
 
-from common import abspath, load_config
-from vision import (FixedSizeImageDataset, extract_features, load_processor,
-                    load_vision, make_collate)
+import sys
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # 从 tools/ 下直接运行也能 import 根目录模块
+
+from common import abspath, load_config
+from core.vision import (FixedSizeImageDataset, extract_features, load_processor,
+                        load_vision, make_collate)
 CHUNK_NAME = re.compile(r"^c(\d+)_n(\d+)\.pt$")
 
 

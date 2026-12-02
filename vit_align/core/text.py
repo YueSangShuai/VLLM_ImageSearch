@@ -5,7 +5,7 @@
 会覆盖 tokenizer_config 的 lowercase 设置，生产 C++ 按 sentence_bert_config 逐字小写。
 这里显式读 sentence_bert_config 并手动小写，保证与板端一致。
 
-自检：python text.py --selfcheck --onnx <生产 bge-small-zh.onnx>
+自检：python -m core.text --selfcheck --onnx <生产 bge-small-zh.onnx>
 """
 import argparse
 import json
@@ -56,6 +56,40 @@ class BGETextTower:
             cls = hidden[:, 0]                                     # CLS pooling
             embs.append(F.normalize(cls.float(), dim=-1).cpu())
         return torch.cat(embs) if embs else torch.zeros(0, 384)
+
+
+@torch.no_grad()
+def live_encode(captions, text_cfg, batch_size=512, prefix=False, device="cuda"):
+    """训练/评估时直接对 caption 列表推理 BGE，免 extract_text_feats 落盘。
+
+    去重后编码再 scatter 回原顺序；输出与文本缓存同口径：[N, hidden] float32、
+    L2 归一化，doc 侧不加前缀（prefix=True 等价生产 query 口径）。
+    """
+    from tqdm import tqdm
+
+    pfx = text_cfg.get("query_prefix", "") if prefix else ""
+    texts = [pfx + c for c in captions] if pfx else list(captions)
+    uniq = {}                      # text -> 唯一表行号（dict 保序，首次出现序）
+    rows = []                      # 每个条目在唯一表中的行号（scatter 回原顺序用）
+    for t in texts:
+        r = uniq.get(t)
+        if r is None:
+            r = uniq[t] = len(uniq)
+        rows.append(r)
+    print(f"live text: 条目 {len(texts)} -> 去重后 {len(uniq)}  unique")
+
+    tower = BGETextTower(model_path=text_cfg["model_path"],
+                         max_length=int(text_cfg.get("max_length", 128)),
+                         device=device)
+    utexts = list(uniq)
+    step = max(64 * batch_size, 65536)
+    parts = [tower.encode(utexts[i:i + step], batch_size=batch_size)
+             for i in tqdm(range(0, len(utexts), step), desc="BGE live")]
+    ue = torch.cat(parts)
+    del tower
+    torch.cuda.empty_cache()
+    idx = torch.tensor(rows, dtype=torch.long)
+    return ue[idx]
 
 
 def selfcheck(onnx_path=DEFAULT_ONNX, model_path=DEFAULT_MODEL):
