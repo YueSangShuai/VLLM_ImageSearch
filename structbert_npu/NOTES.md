@@ -108,3 +108,24 @@ lfm/gen_bench.cpp（PROMPT 模式+主机预渲染 ChatML、greedy、64 token 上
 - 三模型可共存加载无需停服务（mem 峰值 2GB/8GB 总），2B 权重走 mmap。
 - ⚠ 本测速只测语言塔；端到端还要各加视觉塔（gecko=InternViT RKNN 未上板、LFM=NaFlex 未解决、
   Qwen3-VL=已上线同款）。
+
+## 视觉塔耗时对比（2026-11-25）
+宿主机 A800 bf16（同图 001，vision+projector，10 次中位）：
+LFM SigLIP2-NaFlex 12.5ms < gecko InternViT-300M+mlp1@448 15.1ms < Qwen3-VL-2B ViT 17.0ms
+——三者同数量级，LFM 无代际优势。脚本 lfm/bench_vision_host.py（gecko 段用 vllm env）。
+板端 RK3588（在线服务共抢、保守口径，lfm/vision_bench.cpp，板上 /home/pi/rrbench）：
+Qwen3-VL 线上 ft 塔(448+deepstack) 2346ms、gecko InternViT RKNN(657MB,首测) 2630ms。
+⚠ 被 NPU 排队污染，非裸速；gecko 视觉 ONNX→RKNN 已就绪（export_work/rknn/，448 定形）。
+LFM NaFlex 未转 RKNN。独占裸速（用户授权停服务 1 分钟，excl_vision_bench*.sh 三轮，vision_bench 需显式
+rknn_set_core_mask(0_1_2)，AUTO 会掉单核慢 15%+）：
+| 条件 | Qwen3-VL ViT(448+deepstack) | gecko InternViT(448+mlp1) |
+|---|---|---|
+| 与服务共抢 | 2346 ms | 2630 ms |
+| 独占·AUTO 核 | 2328 ms | 2393 ms |
+| 独占·3核 | **1946 ms** | **2099 ms** |
+| 独占·3核·锁performance（终值，2026-11-25） | **1622 ms** | **1980 ms** |
+- **独占对共抢几乎无损**（服务 NPU 是突发式，均值占用低）；两塔板端都在 2s 级、互差 <8%。
+- 锁频后再收 15~17%（上表终值），ondemand 是最后一档；剩余与官方 zoo ~0.8s 的差距
+  来自模型本身（qwen3-vl deepstack×3、gecko ONNX 含完整 mlp1）而非环境。已闭环。
+  即便再快 2×，"视觉塔相对语言塔 decode(64tok≈6s) 占比小"的结论不变。
+- 结论：板端 VLM 端到端瓶颈 = 语言塔 decode（占 ~70%），换视觉塔救不了 E2E。

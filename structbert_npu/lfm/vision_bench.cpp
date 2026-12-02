@@ -21,6 +21,9 @@ int main(int argc, char** argv) {
     fclose(f);
     rknn_context ctx = 0;
     if (rknn_init(&ctx, buf.data(), sz, 0, nullptr) != 0) { fprintf(stderr, "rknn_init failed\n"); return 2; }
+    // 对齐官方 demo：显式开 3 核（AUTO 对单链 ViT 常落单核，差 2~3×）
+    { int r = rknn_set_core_mask(ctx, RKNN_NPU_CORE_0_1_2);
+      if (r != 0) { r = rknn_set_core_mask(ctx, RKNN_NPU_CORE_AUTO); printf("# core_mask fallback ret=%d\n", r); } }
 
     rknn_input_output_num ion;
     rknn_query(ctx, RKNN_QUERY_IN_OUT_NUM, &ion, sizeof(ion));
