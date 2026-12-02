@@ -493,3 +493,35 @@ librkllmrt 1.3.1 头文件已带 `RKLLMPromptCacheParam{save_prompt_cache, promp
   板上验收清单（拔网线/48h 数进程/满载时延对比）待部署后跑；
   首次推板因板子失联挂起（10.8.18.118 ping/SSH/5003 全无、/24 扫 pi/pi 无命中，
   判定关机/死机；scripts/deploy/find_board.py 留作日后找板）。
+
+### 2026-11-27 常驻拉流板上部署+验收基本闭环（板已回电，persistent 即线上默认）
+- 板上电回归。核对发现 11-27 早间新包（persistent+文搜图，binary 74085c9e）已在板上
+  /home/web_vllm_rknn 且服务 2.4h 前已用新码重启（run_web_rk.sh 默认已切 VLM_PULL_MODE=persistent）。
+- persistent 实测：3 设备各挂 1 常驻 ffmpeg、无僵尸堆积；「一楼电梯厅」自然断流 2 次均自动重连
+  恢复（EOF→退避重连路径真实生效；半开 TCP 的 10s 看门狗路径宿主 stress 已闭环，板上无需拔线复测）；
+  3/3 设备 status=online（心跳判定，迟滞未抖）。重启后同样 3 ffmpeg 秒级重建。
+- 满载时延对比（建库+3 路检测中）：/api/status、/api/devices 亚毫秒，POST /api/search 26ms——
+  无排队迹象，危险清单 #2 的「描述锁拖垮整站」未现（ThreadPool+async-refresh 旧修生效）。
+  RSS 4.30G/available 1.7G，常驻加压后仍在安全线，继续盯。
+- 告警链在 persistent 节拍下全通：真实流量首验「打电话的人」行为规则命中
+  （BGE 0.5918/阈 0.55 + 核验 0.7112/阈 0.7 双过）——两级核验+行为规则+新拉流同帧生效。
+- 文搜图上线验证：vproj 加载 OK，gallery 增量建库中（append-only，重启不重建），
+  「背包的人」检索 9ms 返回、top-k 分数单调。注意板钟落后 ~8 天（告警文件名按板钟 11-19）。
+- 运维项落地：VLM_DEBUG_LOG_MAX 默认 0→**5000**（output_cpp master + 板上，重启后 environ 实锤；
+  此前 debug_images 已 1.0G/盘剩 5.7G，GB/天 堆积的慢刀自此封顶，逐出连带删图）。
+- 遗留观察：48h 长跑数 ffmpeg（应恒=3）；软节流（RSS/温度降频）仍未做，持续 RSS 上行再启用。
+
+### 2026-11-28 rknpu 驱动挂死事故（文搜图建库上线引入）→ NPU 全局门修复
+- 48h 巡检：ffmpeg=3 ✓、RSS 4.46G（+0.16G/21h，available 1.5G 尚可）；但告警链 04:30 起静默、
+  /api/search/status 30s 不返回。线程探针实锤：1 线程 **D 死在 rknpu_submit_ioctl**、
+  NPU 钉 100%、dmesg 无 timeout/reset——驱动无兜底，挂死只能重启进程。
+- 根因：Reranker（独立 rkllm 实例、自家锁）与建库 visionPool（rknn 视觉塔、describer mu_）
+  两把锁=真并发提交 NPU → 驱动挂；D 线程持 describer mu_ 连带告警链全停。
+  文搜图上线前 describe/rerank 从不撞车，上线后并发窗口打开即中招——**新部件通过共享
+  NPU 拖垮旧链路**的典型。
+- 修复（fb412a77 已上板）：`VlmDescriber::npuGate()` 暴露 describer mu_，matcher rerank
+  调用点持门提交 → 全部 NPU 提交单锁串行。铁律：**任何新增 NPU 直提代码必须过 npuGate**。
+- 恢复验证：pkill -9 收掉 D 进程（幸未卡回收、免重启板子）；重启后建库中 status 1.8ms、
+  检测/描述/3 ffmpeg/3 online 全复。压实删旧图使 gallery 存活降至 836（墓碑回收正常）。
+- persistent 改造本身与此事故无关（拉流线程无恙）；验收清单中「满载时延」当初测的是
+  建库空闲窗口，并发提交才见真章——教训已沉淀进 BUILD_CHANGES 铁律。
