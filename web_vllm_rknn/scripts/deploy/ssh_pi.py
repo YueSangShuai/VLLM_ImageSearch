@@ -2,7 +2,7 @@
 """Helper: run a command on the NanoPi R6S board via password SSH (no sshpass on host)."""
 import sys, pexpect
 
-HOST, USER, PWD = "10.8.18.118", "pi", "pi"
+HOST, USER, PWD = "10.8.18.139", "pi", "pi"
 
 def run(cmd, timeout=60):
     ssh = pexpect.spawn(f"ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null {USER}@{HOST} {cmd!r}",

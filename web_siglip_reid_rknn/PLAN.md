@@ -76,7 +76,7 @@
 
 ### 2026-11-05（B/C 收尾）
 - B/C 全部完成：三交叉编译产物（web_siglip_reid / bench_models / rknn_check）已部署
-  pi@10.8.18.118:/home/web_siglip_reid_rknn，服务常态运行。sp 源用 GitHub v0.2.0 克隆
+  pi@10.8.18.139:/home/web_siglip_reid_rknn，服务常态运行。sp 源用 GitHub v0.2.0 克隆
   （src/CMakeLists.txt 本地修补 CMAKE_INSTALL_INCDIR→INCLUDEDIR）
 - bench 基线（板上空 NPU，iters=5）：YOLO 79.2ms(12.6fps) / SigLIP 视觉 144.7ms(6.9fps)
   / SigLIP 文本 68.1ms/条(CPU)；线上每人 ≈ 79+145 = 224ms（对比旧 VLM 链路秒级/人）

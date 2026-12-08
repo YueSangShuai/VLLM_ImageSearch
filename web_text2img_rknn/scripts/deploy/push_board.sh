@@ -3,7 +3,7 @@
 set -euo pipefail
 DEPLOY_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$DEPLOY_DIR/../.." && pwd)"
-D=pi@10.8.18.118
+D=pi@10.8.18.139
 SSHOPT="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
 
 cd "$ROOT/output"

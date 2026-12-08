@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""output/ 整包推送板端 pi@10.8.18.118:/home/web_siglip_reid_rknn/。
+"""output/ 整包推送板端 pi@10.8.18.139:/home/web_siglip_reid_rknn/。
 
 流程：本地 tar → scp_pi 同款 pexpect 推 tar → 板上解包替换 → md5 抽查二进制。
 用法：python3 scripts/deploy/push_pi.py [--target DIR]
@@ -9,7 +9,7 @@ import subprocess
 import sys
 import pexpect
 
-HOST, USER, PWD = "pi@10.8.18.118", "pi", "pi"
+HOST, USER, PWD = "pi@10.8.18.139", "pi", "pi"
 SSH_OPTS = "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TARGET = "/home/web_siglip_reid_rknn"
@@ -28,7 +28,7 @@ def ssh(cmd, timeout=600):
 
 def scp(src, dst, timeout=3600):
     sp = pexpect.spawn(
-        f"scp {SSH_OPTS} {src} {USER}@10.8.18.118:{dst}", encoding="utf-8", timeout=timeout)
+        f"scp {SSH_OPTS} {src} {USER}@10.8.18.139:{dst}", encoding="utf-8", timeout=timeout)
     if sp.expect([r"[Pp]assword:", pexpect.EOF, pexpect.TIMEOUT]) == 0:
         sp.sendline(PWD)
         sp.expect([pexpect.EOF, pexpect.TIMEOUT], timeout=timeout)

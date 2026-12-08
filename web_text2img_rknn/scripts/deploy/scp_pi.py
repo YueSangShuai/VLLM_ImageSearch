@@ -2,7 +2,7 @@
 """Binary-safe scp to/from board. usage: scp_pi.py push <local...> | pull <remote...> [--dest DIR]"""
 import sys, pexpect, subprocess
 
-HOST, USER, PWD = "pi@10.8.18.118", "pi", "pi"
+HOST, USER, PWD = "pi@10.8.18.139", "pi", "pi"
 
 def main():
     mode = sys.argv[1]
@@ -12,9 +12,9 @@ def main():
         i = rest.index("--dest"); dest = rest[i+1]; rest = rest[:i]+rest[i+2:]
     args = ["scp", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null"]
     if mode == "push":
-        args += rest + [f"{USER}@10.8.18.118:{dest}"]
+        args += rest + [f"{USER}@10.8.18.139:{dest}"]
     else:
-        args += [f"{USER}@10.8.18.118:{p}" for p in rest] + [dest]
+        args += [f"{USER}@10.8.18.139:{p}" for p in rest] + [dest]
     sp = pexpect.spawn(" ".join(args), encoding="utf-8", timeout=3600)
     i = sp.expect([r"[Pp]assword:", pexpect.EOF, pexpect.TIMEOUT])
     if i == 0:

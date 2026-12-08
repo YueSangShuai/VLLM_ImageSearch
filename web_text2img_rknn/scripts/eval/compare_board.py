@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """板端服务 vs x86 基线 topk 对齐检查（平局容差：相邻分差 <0.005 允许重排）。
 用法: python3 scripts/eval/compare_board.py --baseline /tmp/baseline.json \
-        --url http://10.8.18.118:5005/api/search"""
+        --url http://10.8.18.139:5005/api/search"""
 import argparse
 import json
 import urllib.request
@@ -10,7 +10,7 @@ import urllib.request
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--baseline", default="/tmp/baseline.json")
-    ap.add_argument("--url", default="http://10.8.18.118:5005/api/search")
+    ap.add_argument("--url", default="http://10.8.18.139:5005/api/search")
     args = ap.parse_args()
 
     base = json.load(open(args.baseline))

@@ -77,3 +77,5 @@
   top20 重合 19.39/20、top3 集合 16/18（不符均为平局带换位，rank 判 0）。→ **RESULT: PASS**
 - 残余分差即 stb vs libjpeg 解码噪声地板（emb cos≥0.9996），除非引入 libjpeg-turbo 不可再压。
 - 至此移植全部收尾：golden、E2E（500 与 10 万两档）全 PASS。
+- 2026-12-08: 板子 IP 变更 10.8.18.118 → 10.8.18.139（已 ping/SSH 验证 NanoPi-R6S 可达）。全仓 sed 替换本项目脚本/文档中的旧 IP。
+- 2026-12-08: README 去私人信息：删除板子 IP/用户名，改为指向 scripts/deploy/ssh_pi.py 查地址。

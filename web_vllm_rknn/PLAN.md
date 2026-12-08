@@ -166,7 +166,7 @@
 - 待板上验证：rknpu 驱动版本需与 librknnrt 2.5.0 兼容、librkllmrt 需 rkllm-runtime 1.3.1 配套；板上直接 ./run_base.sh 即可
 
 ### 2026-10-15（板上实测：视觉塔跑通，LLM 被旧驱动卡死 → 需刷固件）
-- 板：NanoPi R6S @10.8.18.118（pi/pi），Ubuntu 22.04，8G RAM，kernel 5.10.110（2022-10 FriendlyElec 固件），根盘 overlay 仅剩 ~5.7G（模型已占 6.1G，别再往板上堆东西）
+- 板：NanoPi R6S @10.8.18.139（pi/pi），Ubuntu 22.04，8G RAM，kernel 5.10.110（2022-10 FriendlyElec 固件），根盘 overlay 仅剩 ~5.7G（模型已占 6.1G，别再往板上堆东西）
 - 板上包：~/output_rk3588（6.1G 已传齐，tar-over-ssh 流式传的，未占双倍空间）
 - ✅ 视觉塔在驱动 0.8.2 上完全正常：448×448 单帧推理 基座 1952ms / 微调 2246ms，输入输出 tensor 元数据均符合预期
 - ❌ RKLLM w8a8 生成阶段报 `E rkllm: matmul(w8a8) run failed`（LLM 加载 init 成功、vision 正常，纯执行挂）——runtime 自带警告 "driver too low, upgrade to 0.9.7"
@@ -189,8 +189,8 @@
   - `~/board_flash.sh`（前置校验备份完整 → 写 4 分区 → 回读校验，失败自动回滚 → 装 modules + depmod）
   - 旧分区备份双份：板上 /data/part-backup/ + 主机 firmware/backup/（sha256 双方核对一致）
 - 执行（用户自行操作）：
-  1. `ssh pi@10.8.18.118 'echo pi | sudo -S bash /home/pi/board_flash.sh'` → 看到 "ALL DONE, safe to reboot"
-  2. `ssh pi@10.8.18.118 'echo pi | sudo -S reboot'`（等 ~1-2 分钟）
+  1. `ssh pi@10.8.18.139 'echo pi | sudo -S bash /home/pi/board_flash.sh'` → 看到 "ALL DONE, safe to reboot"
+  2. `ssh pi@10.8.18.139 'echo pi | sudo -S reboot'`（等 ~1-2 分钟）
   3. 验证：`uname -r`=6.1.141；`dmesg | grep -i rknpu` driver_version ≥0.9.x；然后 cd ~/output_rk3588 && ./run_base.sh
   - 救砖预案见 RECOVERY.md（USB-C maskrom，无需 SD）
 - 主机侧工具留档：ssh_pi.py / scp_pi.py（pexpect 密码自动化，无 sshpass；scp push 可用、pull 有 "Is a directory" 怪癖改用 sftp）；多变量循环命令易被多层 shell 转义吃掉，一律写脚本文件推上去跑
@@ -491,7 +491,7 @@ librkllmrt 1.3.1 头文件已带 `RKLLMPromptCacheParam{save_prompt_cache, promp
   test_pull 加 `stress` 模式=假流 30fps 灌 15s、处理线程停摆 12s 模拟 VLM——醒来
   seq 2→360（357 帧积压被覆盖、只拿最新一帧）、帧龄 83ms、唤醒 0ms、退出无残留。
   板上验收清单（拔网线/48h 数进程/满载时延对比）待部署后跑；
-  首次推板因板子失联挂起（10.8.18.118 ping/SSH/5003 全无、/24 扫 pi/pi 无命中，
+  首次推板因板子失联挂起（10.8.18.139 ping/SSH/5003 全无、/24 扫 pi/pi 无命中，
   判定关机/死机；scripts/deploy/find_board.py 留作日后找板）。
 
 ### 2026-11-27 常驻拉流板上部署+验收基本闭环（板已回电，persistent 即线上默认）
