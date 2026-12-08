@@ -20,13 +20,16 @@ BGE 非对称检索语义一致。
 
 ```bash
 bash scripts/make_json.sh              # CUHK-PEDES -> data/json/{train,test}.json
-python -m core.text --selfcheck        # HF BGE vs 生产 ONNX 一致性（应 PASS）
+python -m core.text --selfcheck        # HF BGE vs 生产 ONNX 一致性（应 PASS；llama env 缺 onnxruntime，需带 ort 的 env 如 Qwen）
 bash scripts/extract.sh                # 冻结主干离线提特征（.done 断点续提）
 bash scripts/train.sh                  # 训 MLP（吃缓存矩阵，单卡几分钟）
 bash scripts/eval.sh                   # i2t/t2i R@1/5/10+mAP + 导出 bin + 零差校验
 ```
 
-配置都在 `configs/`（权重路径、维度、超参、前缀；mars_zh 大库用 `mars_zh.yaml`）。
+配置都在 `configs/`（权重路径、维度、超参、前缀）。mars_zh 大库（MARS 中文描述，
+train 6.6M 对）一键流水线：`bash scripts/run_mars_zh.sh`（= `extract_mars_zh.sh`
+图像 convert_qwen_cache 复用 qwen_classifer 旧特征 + 文本提取，幂等断跑 →
+`train_mars_zh.sh` 缓存检查→训练→双口径评测；日志 logs/{extract,train}_mars_zh.log）。
 
 ## 目录结构
 
@@ -56,14 +59,14 @@ vit_align/
 | 变体 | 配置 | i2t R@1 | t2i R@1 | i2t R@5 | i2t mAP |
 |---|---|---|---|---|---|
 | 仅 MLP（按原方案） | `configs/default.yaml` | 0.1053 | 0.1076 | 0.2635 | 0.0856 |
-| hidden2048 + lr3e-3 | `configs/big.yaml` | 0.1440 | — | — | — |
-| **text_proj 开 + 800ep（当前最佳）** | `configs/tp600.yaml` | **0.2169** | 0.2022 | 0.4460 | 0.1710 |
-| text_proj + wd0.1 | `configs/tp_wd.yaml` | 0.2170 | — | — | — |
+| hidden2048 + lr3e-3 | big（已清理） | 0.1440 | — | — | — |
+| **text_proj 开 + 800ep（当前最佳）** | tp600（已清理） | **0.2169** | 0.2022 | 0.4460 | 0.1710 |
+| text_proj + wd0.1 | tp_wd（已清理） | 0.2170 | — | — | — |
 | 锚点：MARS（ALBEF 主干全微调） | — | ≈0.25 | — | — | — |
 
-- 主要增益来自文侧恒等初始化轻投影（0.105→0.21）：等价于在冻结 BGE 空间外再学一个
-  512×512 线性对齐，仍不动主干。默认 yaml 保持仅 MLP（用户原方案），跑最佳版：
-  `CFG=configs/tp600.yaml` + `PY=... train.py --config configs/tp600.yaml --name tproj_long`。
+> 扫参用的小配置（big/tp/tp600/tp_wd.yaml）已在 11-26 目录重组时清理，现仅保留
+> `default.yaml` 与 `mars_zh.yaml`；复现最佳版按 BUILD_CHANGES.md 记录的超参在
+> `default.yaml` 上开 `head.text_proj: true` + hidden/lr 调整即可。
 - 加中文前缀的英文 caption 查询 t2i 掉到 0.115——前缀对英文文本移动向量明显；
   上线中文 query 的真实表现需用中文查询实测（可用 MARS translation 中文描述重训一版）。
 - 过拟合明显（train acc1 0.98，5.5k id 太少），test 峰值出现在 ~110 epoch，别信末轮。

@@ -1,10 +1,11 @@
 # FG-CLIP — 细粒度图文对齐模型与行人布控检索系统
 
-本仓库基于开源 [FG-CLIP（360CVGroup，ICML 2025，arXiv:2505.05071）](https://github.com/360CVGroup/FG-CLIP) 改造，包含三部分工作：
+本仓库基于开源 [FG-CLIP（360CVGroup，ICML 2025，arXiv:2505.05071）](https://github.com/360CVGroup/FG-CLIP) 改造，包含四部分工作：
 
 1. **FG-CLIP 细粒度图文模型**的训练与评测（上游能力：长文本、region 级 caption、正/负例硬样本）；
-2. **行人属性分类扩展**：在 FG-CLIP 上加 54 个二分类属性头（性别/年龄/帽子/眼镜/上下装颜色款式等），在 PEDRA/PA-100K 风格数据上训练；
-3. **端侧部署管线**：把训练产物拆分为 image/text 双模型并导出 ONNX，供下游多个推理服务（`web*/` 各目录）消费。
+2. **行人属性分类扩展**：在 FG-CLIP 上加 54 个二分类属性头（性别/年龄/帽子/眼镜/上下装颜色款式等），在 PEDRA/PA-100K 风格数据上训练；另有 `qwen_classifer/`（Qwen3-VL 视觉塔 + 线性头属性分类，产出板端 attr_head.bin）与 `vit_align/`（冻结 Qwen3-VL 视觉塔 + 投影头对齐冻结 BGE 文本空间的图文向量化框架）；
+3. **端侧部署管线**：把训练产物拆分为 image/text 双模型并导出 ONNX，供下游多个推理服务（`web*/` 各目录）消费；
+4. **端侧推理服务群**：行人布控/图文实测平台（web → web_vllm → web_vllm_cpp → web_vllm_rknn 四代移植）、文搜图（web_text2img_rknn）、siglip2 reid（web_siglip_reid_rknn），以及 `structbert_npu/`（RKLLM 语言塔/视觉塔替换实验）。
 
 整体定位：**FG-CLIP 训练/导出侧 + 多端行人布控推理服务** 的 monorepo。
 
@@ -23,18 +24,19 @@ FG-CLIP/
 ├── configs/                 # classifier_config.yaml（54 属性）、train_classification.yaml
 ├── scripts/                 # 训练/评测 shell 与 YAML 配置
 ├── tools/                   # export_fgclip_to_onnx.py（独立 ONNX 导出线）、fgclip_loader.py
-├── data/                    # 上游 FineHARD 教程(data.md)、get_data.sh、fgovd/、IN1K_val/
-├── checkpoints/             # 已训练产物：fgclip-classification（model.safetensors + deepspeed ckpt）
-├── models/                  # 部署配套权重：bge-small-zh/en、siglip2、qwen2.5-vl-3b、
-│                            #   qwen3vl-ft GGUF+mmproj、YOLOv8n ONNX、minimind-3v
-├── split_models/            # split_fgclip_model.py 产物（image_model/ text_model/）
-├── onnx_exports/            # image_model.onnx / text_model.onnx
+├── models/                  # 部署配套权重：bge-small-zh-v1.5、qwen2.5-vl-3b-instruct、
+│                            #   qwen3vl-ft GGUF+mmproj、onnx/（BGE/YOLO）
 ├── qwen_classifer/          # Qwen3-VL 视觉塔 + 线性头属性分类训练（产出板端 attr_head.bin）
+├── vit_align/               # 冻结视觉塔+投影头 对齐冻结 BGE 的图文向量化框架（core/ + tools/）
+├── structbert_npu/          # RKLLM 语言塔/视觉塔替换实验（lfm/、gecko/、rkllm/，见 NOTES.md）
+├── web*/                    # 端侧推理服务群（见下表，各有独立 README）
+├── web_config/              # 板端服务（web_vllm_rknn / web_siglip_reid_rknn）的部署配置
 ├── TECHNICAL.md             # 技术文档（架构与实现细节）
+├── EXPERIMENT_REPORT.md     # web → cpp → rknn 三阶段端侧移植试验报告
 └── DEPENDENCIES.md          # monorepo 全部第三方依赖与来源说明
 ```
 
-> 所有权重均不入库（.gitignore 排除 `models/`、`checkpoints/`、`split_models/`、`onnx_exports/` 等），需自行下载或从训练产物导出。
+> 权重与训练产物（`checkpoints/`、`split_models/`、`onnx_exports/` 等输出目录）均不入库（.gitignore 排除），需自行下载或从训练产物导出。
 
 ### 下游推理服务（各目录均有独立 README）
 
@@ -43,9 +45,9 @@ FG-CLIP/
 | [`web/`](web/README.md) | Flask + FG-CLIP 匹配的 RTSP 行人布控原型 | 5001 |
 | [`web_vllm/`](web_vllm/README.md) | Flask + Qwen-VL 描述 + BGE 匹配的布控平台 | 5003 |
 | [`web_vllm_cpp/`](web_vllm_cpp/README.md) | web_vllm 的 C++17 CPU 移植（llama.cpp + ONNX Runtime） | 5003 |
-| [`web_vllm_rknn/`](web_vllm_rknn/README.md) | 向 RK3588 NPU（NanoPi R6S）的移植（RKNN + RKLLM） | 5003(板) |
-| [`web_vllm_rknn_q35/`](web_vllm_rknn_q35/README.md) | rknn 版的 Qwen3.5-0.8B 并行实验实例 | 5004(板) |
-| [`web_vllm_rknn_reranker/`](web_vllm_rknn_reranker/README.md) | rknn 版的 Qwen3-VL-Reranker 直配实验分支 | 5005(板) |
+| [`web_vllm_rknn/`](web_vllm_rknn/README.md) | 「图文实测平台」RK3588 NPU 版（RKNN + RKLLM）：BGE 初筛 → 可选 Reranker 核验 → 文搜图 | 5003(板) |
+| [`web_siglip_reid_rknn/`](web_siglip_reid_rknn/README.md) | siglip2 行人描述 reid 版文搜图（RK3588） | 5004(板) |
+| [`web_text2img_rknn/`](web_text2img_rknn/README.md) | MARS 双塔文搜图服务（RK3588，逐字节复刻对齐 x86） | 5005(板) |
 
 服务间派生关系与各自推理链路详见 [TECHNICAL.md 第 7 节](TECHNICAL.md#7-端侧推理服务谱系web-目录群)。
 
@@ -62,7 +64,6 @@ pip install -r requirements_fgclip2_minimind3v.txt
 
 - 要求 `torch==2.6.0+cu124`、`transformers>=4.53,<5.0`。注意 `pyproject.toml` 中 pin 的 `transformers==4.41.0` 是上游遗留，**以 requirements 为准**。
 - 基座模型 `qihoo360/fg-clip-base`（224px）或 `qihoo360/fg-clip-large`（https://huggingface.co/qihoo360/fg-clip-base ）；脚本中硬编码了本地副本路径，需按自己机器修改。
-- 上游 FineHARD 训练数据的下载与改名流程见 [`data/data.md`](data/data.md)。
 
 ---
 

@@ -29,7 +29,7 @@ python3 scripts/golden/export_golden.py
 # 4. 交叉编译（复用 web_vllm_cpp 工具链 + web_vllm_rknn rknn 头库）
 bash cpp/build_scripts/build_aarch64.sh
 
-# 5. 部署（板子 pi@10.8.18.118，目录 /home/pi/web_text2img_rknn，端口 5005）
+# 5. 部署（板子地址见 scripts/deploy/ssh_pi.py，目录 ~/web_text2img_rknn，端口 5005）
 bash scripts/deploy/push_board.sh          # 推 output/ 到板上 ~/web_text2img_rknn/
 bash scripts/deploy/start_svc_board.sh     # 板上纯净重启（经 ssh）
 # （start_svc_board.sh 需在板上执行：先 push 再 python3 scripts/deploy/ssh_pi.py 30 'bash ~/web_text2img_rknn/../start_svc_board.sh' 或手动 nohup）
@@ -47,10 +47,19 @@ curl -s localhost:5005/api/search -d '{"text":"a woman in white short-sleeve shi
 - 文本塔只导出前 6 层（`xbert.py` mode='text' 即 fusion_layer=6）；扩展掩码
   `(1-mask)*-10000` 图内计算（-10000 在 fp16 安全；勿改回 finfo.min，RKNN BERT 老坑）。
 - 双塔均 **fp16 不量化**（w8a8 对 BERT/EfficientNet 均不保排序）。
-- 图像 resize：板端 stb 双线性 vs 训练端 cv2 INTER_LINEAR 有像素级差，
-  golden 对拍（cos≥0.999）已量化其影响可忽略。
+- 图像 resize：`frame.cpp::resize_bilinear` 为 cv2 4.12 8U INTER_LINEAR 的**逐字节复刻**
+  （float32 系数、独立银行家舍入、SIMD 截断律、y 越界权重不置零），13 尺寸 + 20 真实
+  JPEG 与 cv2.resize 零字节差；残余仅 stb vs libjpeg 解码噪声（±1 LSB，emb cos≥0.9996，
+  不引入 libjpeg-turbo 不可再压）。
 - 向量缓存：`data/gallery/{manifest.json,vectors.bin}` append-only；改图自动重编，
-  删图打墓碑；`POST /api/rebuild` 手动触发增量。
+  删图打墓碑；`POST /api/rebuild` 手动触发增量。x86 侧可用
+  `scripts/eval/build_gallery_cache.py` 离线预构建缓存再推板（消板端建库噪声、省 ~90 分钟）。
+
+## 移植状态（已收尾）
+
+11-18 逐字节复刻版完成 10 万张全量复拍：golden 四项 PASS、compare_board 18 查询×top20
+平局外排序不符 0、max|Δ|=0.0148（阈值 0.03）。golden、E2E（500 与 10 万两档）全 PASS。
+详见 BUILD_CHANGES.md。
 
 ## API
 

@@ -26,13 +26,16 @@ bash build_scripts/cpu/build_app.sh          # 编译应用 + 组装 output/cpu/
 ## 运行
 
 ```bash
-./output/cpu/run_web.sh                              # 默认端口 5003，模型指仓库内 models/
+./output/cpu/run_web.sh                              # 默认端口 5003（WEB_VLLM_PORT 可改），模型指仓库内 models/
 VLM_MATCH_MODE=rule_direct ./output/cpu/run_web.sh   # 默认 combined；追求吞吐用 rule_direct 或 Q4 GGUF
+VLM_DEBUG_CAPTURE=1 ./output/cpu/run_web.sh          # 全量检出落盘，/debug 页浏览（VLM_DEBUG_LOG_MAX 封顶、逐出连带删图）
 pkill -f "web_vllm_cpp/output/cpu/web_vllm_cpp"      # 停止
 ./output/cpu/run_bench.sh                            # 模型耗时基准（--help 看参数）
 ```
 
-页面 `/ /devices /rules /alerts`，添加设备 → 配规则 → 自动监控告警，操作与 web_vllm 一致。
+页面 `/ /devices /rules /alerts /debug /filters`，添加设备 → 配规则 →（可选 `/filters` 配按设备 ROI 矩形/多边形（脚点判定）、朝向子集、min_box_w/h 低质量框过滤）→ 自动监控告警，操作与 web_vllm 一致。
+
+API 要点：`PUT /api/devices/<id>` 收 `roi_regions`/`roi_polygons`/`orientation_filter`/`min_box_w`/`min_box_h`（白名单清洗后热刷新免重启）；告警 GET/DELETE/clear 支持 `?date=YYYY-MM-DD`（缺省今天、非法 400），`/api/alerts/dates` 列出有告警日期（今天恒首位）；独立 `/api/rules`、`/api/logs` 已删除（规则统一走 `/api/tasks`）。其余 env（描述/判题 prompt、温度、repetition penalty、ctx/GPU layers 等）以 `src/config.cpp` 为准。
 
 ## 交叉编译（aarch64）与离线构建
 
@@ -61,5 +64,6 @@ bash scripts/rest_ab_test.sh    # 起 Python 版(5004) vs C++ 版(5005) 逐端�
 
 ## 注意
 
-- 与 web_vllm（同端口 5003）不要同时运行。
+- 与 web_vllm（默认同端口 5003，可用 `WEB_VLLM_PORT` 改）不要同时运行。
+- [web_vllm_rknn/](../web_vllm_rknn/README.md) 以本项目为基座移植 RK3588，页面与匹配逻辑已分叉（rknn 侧删了符号规则/负样本、加了 Reranker 核验与文搜图）；`templates/` 仍是 rknn 构建时的共享真源，但 rules/alerts/debug/filters 的 rknn 改动只进 rknn 仓库侧 `cpp/static/`。
 - `scripts/package_deploy.sh` 是已删除的 GPU 线遗留，勿用。

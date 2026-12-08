@@ -1,10 +1,12 @@
 # qwen_classifer — Qwen3-VL-2B 视觉塔 + 线性头 行人属性分类（方案 A）
 
 冻结 Qwen3-VL-2B-Instruct 的视觉塔（ViT + patch merger，输出 2048 维），
-后接线性/MLP 头做 PA-100K 54 属性多标签分类。分两阶段：
+后接线性/MLP 头做 PA-100K 54 属性多标签分类。分三阶段：
 
 1. **extract_features.py**：视觉塔冻结、只前向，把全量图片提成特征缓存到 `cache/*.pt`
 2. **train_head.py**：在缓存特征上训头（秒级一个 epoch，可反复调参不重过视觉塔）
+3. **export_head.py**：把训好的线性头（W/b + 逐属性最优 F1 阈值 + 属性名）导出成
+   板端 C++ 可加载的 `attr_head.bin`，并已集成进 `web_vllm_rknn` 板端服务（见「部署」节）
 
 ## 环境
 
@@ -73,7 +75,19 @@ python train_head.py --train-cache "cache/train_s*_c*.pt" --val-cache "cache/val
 
 # ③ 评测：逐属性 AP / Acc@0.5 / 最优阈值 F1 / mAP / 平均准确率
 python eval_head.py --ckpt runs/linear448/best.pt --cache "cache/val_s*_c*.pt"
+
+# ④ 导出板端产物：头 W/b + 逐属性最优 F1 阈值（prob>=thr 判 1，与 eval_head 语义一致）
+#    + 属性名 → attr_head.bin；同时落一份阈值表 attr_head_report.json
+python export_head.py --ckpt runs/full_448px/best.pt --cache "cache/val_s*_c*.pt" \
+    --out ../web_vllm_rknn/output_cpp/models/attr_head.bin
+# 重载 bin 全 val 重打分复现指标（mAP / Acc@0.5 / Acc@bin_thr）
+python export_head.py --verify --bin ../web_vllm_rknn/output_cpp/models/attr_head.bin \
+    --cache "cache/val_s*_c*.pt"
 ```
+
+当前基线 `runs/full_448px`（全量 8 分片特征、纯线性头、50 epoch）：
+val **mAP 0.7006 / Acc@0.5 0.9385**，导出后 `--verify` 复现一致；
+`--ckpt`/`--out` 的默认值即指向这套产物。
 
 数据集清单集中在 `data_files.sh`（与 MARS PS_cuhk_pedes.yaml 一一对应），
 增删数据源改那里即可。手动分片跑法（不走脚本）：
@@ -95,8 +109,8 @@ CUDA_VISIBLE_DEVICES=$k python extract_features.py --name train \
 
 ```bash
 python extract_features.py --json /data/yuesang/LLM/MARS/train_sample_128.json \
-    --name sample --batch-size 16
-python train_head.py --train-cache cache/sample.pt --val-cache cache/sample.pt \
+    --name sample --batch-size 16      # 默认分块模式，产物是 cache/sample_c0000_n*.pt
+python train_head.py --train-cache "cache/sample_c*.pt" --val-cache "cache/sample_c*.pt" \
     --epochs 5 --run-name smoke
 ```
 
@@ -105,18 +119,35 @@ python train_head.py --train-cache cache/sample.pt --val-cache cache/sample.pt \
 - `--use-deepstack`：提特征时额外拼接 3 个 deepstack 分支的 mean pooling，
   特征变 8192 维。多尺度信息对细粒度属性（条纹/拼色）可能有帮助，但头更大。
 - `--size 448`：输入边长，必须为 32 的倍数。448 与板端 RKNN 部署的固定输入一致，
-  预处理的 `expand2square(bg=127.5) → resize` 也和 `web_vllm_rknn` 部署端逐像素对齐，
-  板端精度可直接对齐训练结果。
+  预处理的 `expand2square(bg=127.5) → resize` 也和 `web_vllm_rknn` 部署端对齐；
+  板端头启用时预处理按训练端 `data.py` 复刻（含 floor 偏移），板端精度可直接对齐训练结果。
 - 指标：PA-100K 惯例的逐属性 AP（无正样本的属性跳过）取均值 = mAP。
 - 头很小（线性 4096×54 ≈ 11 万参数），过拟合靠 wd=0.01 + OneCycle 控制；
   加颜色扰动等在线增广时不要用水平翻转（`Front/Side` 等朝向属性会失真）。
 
-## 部署提示
+## 部署（已上线 web_vllm_rknn 板端服务）
 
-训好的头就是 1~2 个 `nn.Linear`。若要在 RK3588 单模型出结果，把
-mean pooling + 头并进 `web_vllm_rknn` 的 ONNX 导出 wrapper（export_vision.py 的
-`qwen3_vl_vision` 类 forward 末尾），一次 rknn.run 直接输出 54 维 logits；
-注意导出用的视觉塔要与本训练用的权重一致（原始 2B 或微调后 merged 模型）。
+最终没有走「把头并进视觉 ONNX 重导 rknn」的路线：板端 C++
+（`web_vllm_rknn/cpp/src/attr_head.{h,cpp}`）直接对 `run_imgenc` 已产出的
+float embedding 段 0（196 token × 2048，merger 主输出）做 mean-pool +
+线性头（<1ms CPU），一次推理同时出描述/向量与 54 维属性。要点：
+
+- 开关：config `VLM_ATTR_HEAD_PATH`，默认 `models/attr_head.bin`，`=off` 显式禁用；
+  加载失败（magic/in_dim/属性名与 `attributes.h` 逐字比对不符）仅日志禁用、不拖垮服务
+- 属性随描述一次生成同步产出（vlm_describer `setAttrHead`/describe 出参 attrs），
+  不再需要额外的 VLM 结构化生成；当前 matcher 中头属性仅写告警 attributes
+  展示，不参与向量匹配（matcher.cpp「属性头仅展示」注释）
+- 板端预处理在头启用时按训练端 `data.py` 对齐（见上节 `--size 448`）
+- 头阈值在 bf16 特征上标定，板端 fp16 塔存在分布差，`VLM_ATTR_HEAD_DUMP`
+  已留 dump-cosine 对齐钩子（待做）
+
+「视觉塔部分微调的结构化网络」一侧的产物在 `web_vllm_rknn`（ft 双件套
+`models/rk3588/qwen3vl-ft_vision_rk3588.rknn` + `qwen3vl-ft-merged_w8a8_rk3588.rkllm`），
+其精度排查与 A/B 结论见 `web_vllm_rknn/BUILD_CHANGES.md`（2026-10-27~10-30 条目）。
+同批提交（8ff5d9f）引入的独立重排序框架 `web_vllm_rknn_reranker/`
+已在后续提交（5010cc5，11-09）中删除；当前重排序能力是
+`web_vllm_rknn` 服务里的 Qwen3-Reranker-0.6B 二次核验
+（`web_vllm_rknn/cpp/src/reranker.{h,cpp}`），与本目录的属性头无关。
 
 ## 文件
 
@@ -125,6 +156,9 @@ mean pooling + 头并进 `web_vllm_rknn` 的 ONNX 导出 wrapper（export_vision
 | common.py | 54 属性定义、数据加载、-1 mask、AP/mAP |
 | data.py | expand2square+resize 预处理、DataLoader collate（过 Qwen3VLProcessor） |
 | vision.py | 视觉塔加载（释放 LLM 权重省显存）与特征提取 |
+| data_files.sh | 数据集清单（baseline/full 数据源列表） |
+| run_extract.sh | 阶段一分片脚本：baseline/full、队列/分片并行、断点续跑 |
 | extract_features.py | 阶段一：特征缓存 |
 | train_head.py | 阶段二：masked BCE 训头 + 按 mAP 存 best |
 | eval_head.py | 逐属性 AP / F1 阈值表 |
+| export_head.py | 阶段三：导出板端 `attr_head.bin` + 阈值表 `attr_head_report.json`，`--verify` 复现 |
