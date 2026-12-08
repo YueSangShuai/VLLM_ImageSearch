@@ -24,6 +24,9 @@ std::vector<uint8_t> encode_jpeg(const ImageRGB &img, int quality = 95);
 // 双线性缩放到 (nw,nh)（对应 cv2.resize）
 ImageRGB resize_bilinear(const ImageRGB &src, int nw, int nh);
 
+// 等比缩小、只缩不放；ROI 存盘时长边定标用，消除拉成正方形的宽高比失真
+void fit_long_side(ImageRGB &img, int max_side);
+
 // 等比放置到正方形画布、空白填 bg（对齐训练端 PIL expand2square：偏移 (side-d)/2 向下取整）
 ImageRGB expand2square(const ImageRGB &src, uint8_t bg = 127);
 

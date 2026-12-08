@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cctype>
+#include <cmath>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -126,6 +127,15 @@ ImageRGB resize_bilinear(const ImageRGB &src, int nw, int nh) {
                  STBIR_RGB, STBIR_TYPE_UINT8,
                  STBIR_EDGE_CLAMP, STBIR_FILTER_TRIANGLE);
     return dst;
+}
+
+void fit_long_side(ImageRGB &img, int max_side) {
+    // 等比缩小、只缩不放；长边已 ≤max_side 时原样返回
+    int long_side = std::max(img.w, img.h);
+    if (long_side <= max_side || long_side <= 0) return;
+    int nw = std::max(1, (int)std::llround((double)img.w * max_side / long_side));
+    int nh = std::max(1, (int)std::llround((double)img.h * max_side / long_side));
+    img = resize_bilinear(img, nw, nh);
 }
 
 ImageRGB expand2square(const ImageRGB &src, uint8_t bg) {

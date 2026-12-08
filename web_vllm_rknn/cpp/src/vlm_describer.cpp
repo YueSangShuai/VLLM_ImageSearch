@@ -144,7 +144,7 @@ bool VlmDescriber::visionPool(const ImageRGB & img, std::vector<float> * pooled)
     if (!impl_->ready || !pooled) return false;
 
     // 训练端固定口径（vit_align/core/vision.py）：等比扩方(灰边 127) → 双线性 448。
-    // 与 attr_pad 启用时的 describe() 预处理一致；224×224 方形 roi 时扩方为 no-op。
+    // 与 attr_pad 启用时的 describe() 预处理一致；roi 现为保比例存盘，expand2square 真实生效。
     ImageRGB resized = resize_bilinear(expand2square(img), impl_->model_w, impl_->model_h);
     if (resized.rgb.size() != (size_t)impl_->model_w * impl_->model_h * 3) return false;
 

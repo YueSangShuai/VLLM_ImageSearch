@@ -438,8 +438,12 @@ void StreamProcessor::captureDebug(const ImageRGB & person, const ImageRGB & fra
     std::string img_filename = "debug_" + std::to_string(now_ms()) + "_" +
                                std::to_string(dbg_count) + ".jpg";
     {
+        // ROI 保比例存盘：长边≤512 等比缩小（只缩不放），不再拉成 224² 方块——
+        // 建库端 visionPool 的 expand2square→448 与训练保比例 pad 口径一致，消除宽高比失真
         std::ofstream f(roi_dir + "/" + img_filename, std::ios::binary);
-        auto jpg = encode_jpeg(resize_bilinear(person, 224, 224), 95);
+        ImageRGB roi = person;
+        fit_long_side(roi, 512);
+        auto jpg = encode_jpeg(roi, 95);
         f.write((const char *)jpg.data(), (std::streamsize)jpg.size());
     }
     {
@@ -593,8 +597,9 @@ void StreamProcessor::processDetection(const Detection & det, const ImageRGB & f
         std::string img_filename = "alert_" + std::to_string(now_ms()) + "_" +
                                    std::to_string(alert_count) + ".jpg";
 
-        // ROI 存 224x224（cv2.resize 默认双线性）
-        ImageRGB roi = resize_bilinear(person, 224, 224);
+        // ROI 保比例存盘（长边≤512 等比缩小），与 debug roi / 训练预处理口径一致
+        ImageRGB roi = person;
+        fit_long_side(roi, 512);
         {
             std::ofstream f(roi_dir + "/" + img_filename, std::ios::binary);
             auto jpg = encode_jpeg(roi, 95);
