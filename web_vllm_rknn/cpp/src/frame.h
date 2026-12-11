@@ -31,7 +31,8 @@ void fit_long_side(ImageRGB &img, int max_side);
 ImageRGB expand2square(const ImageRGB &src, uint8_t bg = 127);
 
 // 在原图 RGB 上画绿色矩形（对应 cv2.rectangle thickness=2 color=(0,255,0) BGR）
-void draw_rect(ImageRGB &img, int x1, int y1, int x2, int y2);
+// rgb 可选（RGB 顺序，默认绿色）：调试页用红色画人头框、绿色画外扩后的人体框
+void draw_rect(ImageRGB &img, int x1, int y1, int x2, int y2, const uint8_t *rgb = nullptr);
 
 // 青色折线/闭合多边形（RGB 0,200,255），与绿色人框区分。close=true 时末点连回首点。
 void draw_polyline(ImageRGB &img, const std::vector<std::pair<int, int>> &pts, bool close);

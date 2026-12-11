@@ -153,12 +153,13 @@ ImageRGB expand2square(const ImageRGB &src, uint8_t bg) {
     return dst;
 }
 
-void draw_rect(ImageRGB &img, int x1, int y1, int x2, int y2) {
+void draw_rect(ImageRGB &img, int x1, int y1, int x2, int y2, const uint8_t *rgb) {
+    static const uint8_t kGreen[3] = {0, 255, 0};
+    if (!rgb) rgb = kGreen;
     auto put = [&](int x, int y) {
-        // BGR (0,255,0) -> RGB (0,255,0)
         if (x < 0 || y < 0 || x >= img.w || y >= img.h) return;
         uint8_t *p = &img.rgb[((size_t)y * img.w + x) * 3];
-        p[0] = 0; p[1] = 255; p[2] = 0;
+        p[0] = rgb[0]; p[1] = rgb[1]; p[2] = rgb[2];
     };
     int xa = std::min(x1, x2), xb = std::max(x1, x2);
     int ya = std::min(y1, y2), yb = std::max(y1, y2);
@@ -261,6 +262,10 @@ void PersistentPuller::reap() {
 void PersistentPuller::loop(const std::string & rtsp_url, const std::string & tag,
                             std::atomic<bool> & running) {
     const int64_t stale_ms = getenv_int("VLM_PULL_STALE_MS", 10000);
+    // 首帧宽限：子码流 GOP 大/HEVC 首帧要等完整 SPS+PPS+I 帧，实测部分相机常驻
+    // 模式首字节 >10s。用 10s 稳态阈值卡首帧会「杀在出帧前」→ 重连又从头等 →
+    // 永不收敛的死循环（2026-12-10 六路集体无数据事故根因）。出帧后仍用 stale_ms。
+    const int64_t first_frame_ms = getenv_int("VLM_PULL_FIRST_MS", 30000);
     int backoff = 1;
     std::vector<uint8_t> buf;
     while (running) {
@@ -305,10 +310,13 @@ void PersistentPuller::loop(const std::string & rtsp_url, const std::string & ta
             if (pr < 0) { if (errno == EINTR) continue; break; }
             if (pr == 0) {
                 // 看门狗：TCP 半开时 ffmpeg 挂着不退出也不吐字节 → 主动杀了重连，
-                // 否则帧槽停在最后一帧（PLAN 危险清单 #1②）
-                if (steady_ms() - last_out_ms > stale_ms) {
-                    printf("[%s] 拉流 %lldms 无数据，杀掉 ffmpeg 重连\n",
-                           tag.c_str(), (long long)stale_ms);
+                // 否则帧槽停在最后一帧（PLAN 危险清单 #1②）。
+                // 本轮还没出过第一帧时用宽限阈值 first_frame_ms（见上，防卡首帧死循环）
+                const int64_t budget = got_frame ? stale_ms : first_frame_ms;
+                if (steady_ms() - last_out_ms > budget) {
+                    printf("[%s] 拉流 %lldms 无数据（%s），杀掉 ffmpeg 重连\n",
+                           tag.c_str(), (long long)budget,
+                           got_frame ? "稳态" : "等首帧");
                     break;
                 }
                 continue;

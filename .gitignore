@@ -115,3 +115,9 @@ venv/
 /web_vllm_rknn/scripts/deploy/board_pull/
 /web_vllm_rknn/scripts/deploy/alerts_verify/
 /web_vllm_rknn/scripts/deploy/alerts_verify_result/**/*.jpg
+
+# ============================================================
+# 追加（2026-12-08）：板端数据备份 / w8a8 真实行人图（隐私）
+# ============================================================
+data.bak*/
+web_vllm_rknn/scripts/eval/w8a8_ab/images/

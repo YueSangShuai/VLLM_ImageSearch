@@ -10,8 +10,10 @@
 Monitor::Monitor(const Config & cfg) : cfg_(cfg) {
     devices_ = load_json_array(g_paths->devices_file);
 
-    printf("加载YOLO模型: %s\n", cfg.yolo_onnx_path.c_str());
-    detector_.reset(new Detector(cfg.yolo_onnx_path, cfg.det_conf, cfg.det_iou));
+    printf("加载人头检测模型: %s\n", cfg.yolo_onnx_path.c_str());
+    detector_.reset(new Detector(cfg.yolo_onnx_path, cfg.det_conf, cfg.det_iou,
+                                 cfg.det_body_top_pad, cfg.det_body_h_ratio,
+                                 cfg.det_body_w_ratio));
 
     printf("加载Qwen-VL描述模型: %s (模式: %s)\n", cfg.vlm_model_path.c_str(), cfg.match_mode.c_str());
     describer_.reset(new VlmDescriber(cfg.vlm_model_path, cfg.mmproj_path, cfg.n_ctx,

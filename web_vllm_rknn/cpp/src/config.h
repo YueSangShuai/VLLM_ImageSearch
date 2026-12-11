@@ -52,10 +52,14 @@ struct Config {
     // 被逐出条目的图片一并删除（防板端磁盘堆积）。
     int debug_log_max = 0;
 
-    // 检测
-    std::string yolo_onnx_path;
-    float det_conf = 0.5f;
-    float det_iou = 0.7f;
+    // 检测（人头模型 head_detection_tiny；bbox 输出为人头框按比例外扩并夹取到帧内的人体框）
+    std::string yolo_onnx_path;              // DETECTOR_ONNX_PATH（字段名沿用，向后兼容）
+    float det_conf = 0.5f;                   // DET_CONF（头模型 conf 偏低，板端建议 0.35）
+    float det_iou = 0.7f;                    // DET_IOU
+    // 头框→人体框外扩比例：top=y1−pad·头高，bottom=top+h_ratio·头高，宽=w_ratio·头宽
+    float det_body_top_pad = 0.3f;           // DET_BODY_TOP_PAD
+    float det_body_h_ratio = 7.2f;           // DET_BODY_H_RATIO
+    float det_body_w_ratio = 2.8f;           // DET_BODY_W_RATIO
 
     // 文搜图（vit_align 双塔：视觉塔复用 describer + VPROJ1 头；文本塔复用 BGE + text_proj）
     bool search_enabled = true;              // SEARCH_ENABLED；关=路由 503、建库线程不启

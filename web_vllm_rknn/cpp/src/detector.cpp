@@ -8,7 +8,20 @@
 #include <stdexcept>
 
 namespace {
-constexpr int kPersonClass = 0;
+constexpr int kConfChannel = 64;  // [1,65,Ns]：ch0..63=DFL 距离，ch64=conf logit
+constexpr int kDflBins = 16;
+
+// DFL：16 bin logits 的 softmax 加权和（bin 序号即距离值），letterbox 像素距离
+float dfl_dist(const float *buf, size_t N, size_t idx, int side) {
+    const float *p = buf + (size_t)side * kDflBins * N + idx;
+    float mx = p[0];
+    for (int i = 1; i < kDflBins; i++) mx = std::max(mx, p[(size_t)i * N]);
+    float v[kDflBins], sum = 0;
+    for (int i = 0; i < kDflBins; i++) { v[i] = std::exp(p[(size_t)i * N] - mx); sum += v[i]; }
+    float acc = 0;
+    for (int i = 0; i < kDflBins; i++) acc += i * v[i];
+    return acc / sum;
+}
 
 float iou(const float *a, const float *b) {
     float ix1 = std::max(a[0], b[0]), iy1 = std::max(a[1], b[1]);
@@ -22,27 +35,40 @@ float iou(const float *a, const float *b) {
 int round_half_up(double v) { return (int)std::lround(v); }  // 近 round()
 }  // namespace
 
-Detector::Detector(const std::string &onnx_path, float conf_th, float iou_th)
-    : conf_th_(conf_th), iou_th_(iou_th) {
+Detector::Detector(const std::string &onnx_path, float conf_th, float iou_th,
+                   float body_top_pad, float body_h_ratio, float body_w_ratio)
+    : conf_th_(conf_th), iou_th_(iou_th),
+      body_top_pad_(body_top_pad), body_h_ratio_(body_h_ratio), body_w_ratio_(body_w_ratio) {
     int ret = rknn_init(&rknn_ctx_, (void *)onnx_path.c_str(), 0, 0, NULL);
-    if (ret < 0) throw std::runtime_error("rknn_init YOLO 失败 ret=" + std::to_string(ret));
+    if (ret < 0) throw std::runtime_error("rknn_init 头检模型失败 ret=" + std::to_string(ret));
     const char *cores = getenv("RKNN_YOLO_CORE_NUM");
     int core = (cores && atoi(cores) > 0) ? atoi(cores) : 1;  // 默认单核，给 LLM 留核
     ret = rknn_set_core_mask(rknn_ctx_, core == 3 ? RKNN_NPU_CORE_0_1_2
                              : core == 2 ? RKNN_NPU_CORE_0_1
                                          : RKNN_NPU_CORE_0);
-    if (ret < 0) throw std::runtime_error("rknn_set_core_mask YOLO 失败");
+    if (ret < 0) throw std::runtime_error("rknn_set_core_mask 头检模型失败");
     rknn_query(rknn_ctx_, RKNN_QUERY_IN_OUT_NUM, &io_num_, sizeof(io_num_));
     in_attr_.index = 0;
     rknn_query(rknn_ctx_, RKNN_QUERY_INPUT_ATTR, &in_attr_, sizeof(in_attr_));
-    out_attr_.index = 0;
-    rknn_query(rknn_ctx_, RKNN_QUERY_OUTPUT_ATTR, &out_attr_, sizeof(out_attr_));
-    fprintf(stderr, "YOLO rknn in: dims=[%d,%d,%d,%d] type=%d size=%d n_out=%d\n",
+    fprintf(stderr, "头检 rknn in: dims=[%d,%d,%d,%d] type=%d size=%d n_out=%d\n",
             in_attr_.dims[0], in_attr_.dims[1], in_attr_.dims[2], in_attr_.dims[3],
             (int)in_attr_.type, in_attr_.size, (int)io_num_.n_output);
-    fprintf(stderr, "YOLO rknn out: dims=[%d,%d,%d,%d] type=%d size=%d n_elems=%d\n",
-            out_attr_.dims[0], out_attr_.dims[1], out_attr_.dims[2], out_attr_.dims[3],
-            (int)out_attr_.type, out_attr_.size, out_attr_.n_elems);
+    // 按 n_elems==65*(640/stride)^2 把 stride 8/16/32 三路映射到输出下标
+    // （toolkit 可能残留中间张量输出，不能按位置取 index）
+    out_attrs_.resize(io_num_.n_output);
+    for (uint32_t j = 0; j < io_num_.n_output; j++) {
+        out_attrs_[j].index = j;
+        rknn_query(rknn_ctx_, RKNN_QUERY_OUTPUT_ATTR, &out_attrs_[j], sizeof(rknn_tensor_attr));
+        fprintf(stderr, "头检 rknn out[%d]: dims=[%d,%d,%d,%d] n_elems=%d\n", (int)j,
+                out_attrs_[j].dims[0], out_attrs_[j].dims[1], out_attrs_[j].dims[2],
+                out_attrs_[j].dims[3], (int)out_attrs_[j].n_elems);
+        for (int s = 0; s < 3; s++) {
+            int gw = max_side_ / (8 << s);
+            if (out_attrs_[j].n_elems == (uint32_t)(kConfChannel + 1) * gw * gw) out_idx_[s] = (int)j;
+        }
+    }
+    if (out_idx_[0] < 0 || out_idx_[1] < 0 || out_idx_[2] < 0)
+        throw std::runtime_error("头检模型输出不匹配：需 3 路 [1,65,Ns]（用 tools/convert_head_rknn_opt.py 转换）");
 }
 
 Detector::~Detector() {
@@ -84,9 +110,10 @@ std::vector<Detection> Detector::detect(const ImageRGB &frame) {
     auto lb = letterbox(frame);
     int H = lb.img.h, W = lb.img.w;
 
-    std::vector<float> outbuf;  // 展平后的 [C*N] 输出
-    // uint8 NHWC 原图直喂：/255 已折进模型归一化（convert_yolo_rknn.py mean/std）
+    // uint8 NHWC 原图直喂：/255 已折进模型归一化（convert_head_rknn_opt.py mean/std）
     // float NCHW 在 NHWC 模型上触发 "unsupported src layout for normalize"
+    struct Cand { float box[4]; float conf; };
+    std::vector<Cand> cands;
     {
         rknn_input in = {};
         in.index = 0;
@@ -96,15 +123,11 @@ std::vector<Detection> Detector::detect(const ImageRGB &frame) {
         in.pass_through = 0;
         in.buf = lb.img.rgb.data();
         int ret = rknn_inputs_set(rknn_ctx_, 1, &in);
-        if (ret < 0) throw std::runtime_error("YOLO rknn_inputs_set 失败");
+        if (ret < 0) throw std::runtime_error("头检 rknn_inputs_set 失败");
         ret = rknn_run(rknn_ctx_, nullptr);
-        if (ret < 0) throw std::runtime_error("YOLO rknn_run 失败");
-        // 模型带 6 个 graph output（5 个中间张量残留；trim 反而触发 toolkit 融合崩溃，
-        // 见 convert_yolo_rknn.py），index 0 即 output0 [1,84,8400]。
-        // 必须 want_float=1（官方 demo 姿势）：want_float=0 的 raw 路径在本库版本上
-        // 对含中间张量输出的模型报 "output index(127) out of range(6)"
-        // 本库版本要求请求数 == n_output（单取 index 0 会报 "output index(127) out of range(6)"，
-        // 127 是库内部对中间张量输出的原生 id），全部请求后只用第 0 个
+        if (ret < 0) throw std::runtime_error("头检 rknn_run 失败");
+        // 本库版本要求请求数 == n_output 且 want_float=1（raw 路径对含中间张量输出
+        // 的模型报 "output index(127) out of range"）；随后按下标映射取三路
         std::vector<rknn_output> os(io_num_.n_output);
         for (uint32_t j = 0; j < io_num_.n_output; j++) {
             os[j] = rknn_output{};
@@ -112,49 +135,33 @@ std::vector<Detection> Detector::detect(const ImageRGB &frame) {
             os[j].want_float = 1;
         }
         ret = rknn_outputs_get(rknn_ctx_, io_num_.n_output, os.data(), NULL);
-        if (ret < 0) throw std::runtime_error("YOLO rknn_outputs_get 失败 ret=" + std::to_string(ret));
-        size_t n = out_attr_.n_elems;
-        outbuf.resize(n);
-        memcpy(outbuf.data(), os[0].buf, n * sizeof(float));  // want_float=1 → 恒为 float32
+        if (ret < 0) throw std::runtime_error("头检 rknn_outputs_get 失败 ret=" + std::to_string(ret));
+        // 预缩放比例（PersonDetector 的第一次 resize）
+        double scale1 = std::min((double)max_side_ / std::max(frame.w, frame.h), 1.0);
+        // sigmoid 单调：logit > ln(t/(1-t)) 等价 conf > t，先比 logit 省得全图算 exp
+        float logit_th = std::log(conf_th_ / (1.0f - conf_th_));
+        // 三路 [1,65,Ns]（NCHW，行优先网格）：DFL 距离 → letterbox 像素框 → 原帧坐标
+        for (int s_idx = 0; s_idx < 3; s_idx++) {
+            int stride = 8 << s_idx;
+            int gh = H / stride, gw = W / stride;
+            size_t N = (size_t)gh * gw;
+            const float *buf = (const float *)os[out_idx_[s_idx]].buf;  // want_float=1 → 恒为 float32
+            for (int gy = 0; gy < gh; gy++)
+                for (int gx = 0; gx < gw; gx++) {
+                    size_t idx = (size_t)gx + gy * gw;
+                    float logit = buf[(size_t)kConfChannel * N + idx];
+                    if (logit < logit_th) continue;
+                    float dl = dfl_dist(buf, N, idx, 0), dt = dfl_dist(buf, N, idx, 1);
+                    float dr = dfl_dist(buf, N, idx, 2), db = dfl_dist(buf, N, idx, 3);
+                    float ax = gx + 0.5f, ay = gy + 0.5f;
+                    float x1 = ((ax - dl) * stride - lb.pad_l) / lb.ratio / (float)scale1;
+                    float y1 = ((ay - dt) * stride - lb.pad_t) / lb.ratio / (float)scale1;
+                    float x2 = ((ax + dr) * stride - lb.pad_l) / lb.ratio / (float)scale1;
+                    float y2 = ((ay + db) * stride - lb.pad_t) / lb.ratio / (float)scale1;
+                    cands.push_back({{x1, y1, x2, y2}, 1.0f / (1.0f + std::exp(-logit))});
+                }
+        }
         rknn_outputs_release(rknn_ctx_, io_num_.n_output, os.data());
-    }
-    const float *o = outbuf.data();
-    // dims: [1, C, N]
-    int C = out_attr_.dims[1];
-    int N = out_attr_.dims[2];
-    if (outbuf.size() != (size_t)C * N)
-        throw std::runtime_error("YOLO RKNN 输出大小异常");
-
-    // 预缩放比例（PersonDetector 的第一次 resize）
-    double scale1 = std::min((double)max_side_ / std::max(frame.w, frame.h), 1.0);
-
-    struct Cand { float box[4]; float conf; };
-    std::vector<Cand> cands;
-
-    // 展平索引：stride 0/1/2 的网格按行优先依次排列
-    int base = 0;
-    for (int s_idx = 0; s_idx < 3; s_idx++) {
-        int stride = 8 << s_idx;
-        int gh = H / stride, gw = W / stride;
-        for (int gy = 0; gy < gh; gy++)
-            for (int gx = 0; gx < gw; gx++) {
-                int idx = base + gx + gy * gw;
-                float conf = o[(size_t)(4 + kPersonClass) * N + idx];
-                if (conf < conf_th_) continue;
-                // 该导出已内置 DFL，前 4 通道即 letterbox 像素坐标系的绝对 xywh
-                // （黄金样例实测：直接用像素解出的框与 golden [279,1,318,113] 对齐）
-                float bx = o[(size_t)0 * N + idx], by = o[(size_t)1 * N + idx];
-                float bw = o[(size_t)2 * N + idx], bh = o[(size_t)3 * N + idx];
-                float x1 = bx - bw / 2, y1 = by - bh / 2;
-                float x2 = bx + bw / 2, y2 = by + bh / 2;
-                (void)gx; (void)gy; (void)stride;
-                // 去 letterbox + 去预缩放（对应 Python 端 int(box/scale) 截断）
-                cands.push_back({{(x1 - lb.pad_l) / lb.ratio / (float)scale1,
-                                  (y1 - lb.pad_t) / lb.ratio / (float)scale1,
-                                  (x2 - lb.pad_l) / lb.ratio / (float)scale1,
-                                  (y2 - lb.pad_t) / lb.ratio / (float)scale1}, conf});
-            }
-        base += gw * gh;
     }
 
     // NMS（贪心，IoU > 阈值丢弃），对齐 ultralytics max_det=300
@@ -170,13 +177,30 @@ std::vector<Detection> Detector::detect(const ImageRGB &frame) {
         if (ok) keep.push_back((int)i);
     }
 
+    // 头框 → 人体框：以头顶为锚按身高比例外扩（默认标准站姿 ≈1:7），并夹取到帧内。
+    // NMS 已在头框上完成；下游（裁剪/ROI 脚点/描述）拿到的 bbox 语义仍是人体框。
     std::vector<Detection> dets;
     for (int i : keep) {
+        const float *hb = cands[i].box;
+        float head_w = hb[2] - hb[0], head_h = hb[3] - hb[1];
+        float top = hb[1] - body_top_pad_ * head_h;
+        float bottom = top + body_h_ratio_ * head_h;
+        float cx = (hb[0] + hb[2]) / 2.0f;
+        float half_w = body_w_ratio_ * head_w / 2.0f;
+        float bx1 = std::max(0.0f, std::min(cx - half_w, (float)frame.w));
+        float bx2 = std::max(0.0f, std::min(cx + half_w, (float)frame.w));
+        float by1 = std::max(0.0f, std::min(top, (float)frame.h));
+        float by2 = std::max(0.0f, std::min(bottom, (float)frame.h));
         Detection d;
-        d.bbox[0] = (int)cands[i].box[0];
-        d.bbox[1] = (int)cands[i].box[1];
-        d.bbox[2] = (int)cands[i].box[2];
-        d.bbox[3] = (int)cands[i].box[3];
+        d.bbox[0] = (int)bx1;
+        d.bbox[1] = (int)by1;
+        d.bbox[2] = (int)bx2;
+        d.bbox[3] = (int)by2;
+        // 头框原样保留（夹取到帧内），调试页红色画框用
+        d.head_bbox[0] = (int)std::max(0.0f, std::min(hb[0], (float)frame.w));
+        d.head_bbox[1] = (int)std::max(0.0f, std::min(hb[1], (float)frame.h));
+        d.head_bbox[2] = (int)std::max(0.0f, std::min(hb[2], (float)frame.w));
+        d.head_bbox[3] = (int)std::max(0.0f, std::min(hb[3], (float)frame.h));
         d.confidence = cands[i].conf;
         dets.push_back(d);
     }
