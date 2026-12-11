@@ -14,6 +14,9 @@
 
 namespace fs = std::filesystem;
 
+// 调试/告警落图：人体框绿色（draw_rect 默认），人头框红色
+static const uint8_t kRed[3] = {255, 0, 0};
+
 static std::string getStr(const json & j, const char * key, const std::string & def = "") {
     if (j.contains(key) && j[key].is_string()) return j[key].get<std::string>();
     return def;
@@ -384,7 +387,8 @@ void StreamProcessor::processFrame(const ImageRGB & frame) {
                         continue;
                     bool is_low_quality = (person.w < min_w || person.h < min_h);
                     captureDebug(person, frame, det.bbox[0], det.bbox[1], det.bbox[2], det.bbox[3],
-                                 is_low_quality, json::array(), /*in_region=*/false);
+                                 is_low_quality, json::array(), /*in_region=*/false, json(),
+                                 det.head_bbox);
                 } catch (const std::exception & e) {
                     printf("区域外调试捕获异常: %s\n", e.what());
                 } catch (...) {
@@ -414,7 +418,7 @@ void StreamProcessor::processFrame(const ImageRGB & frame) {
 void StreamProcessor::captureDebug(const ImageRGB & person, const ImageRGB & frame,
                                    int x1, int y1, int x2, int y2, bool low_quality,
                                    const json & matches, bool in_region,
-                                   const json & orient_dropped) {
+                                   const json & orient_dropped, const int *head_bbox) {
     json device = deviceSnapshot();
     // 空对象而非 null：null 上 value() 抛 type_error.306（实测踩中）
     json snap = json::object();
@@ -448,7 +452,9 @@ void StreamProcessor::captureDebug(const ImageRGB & person, const ImageRGB & fra
     }
     {
         ImageRGB annotated = frame;
-        draw_rect(annotated, x1, y1, x2, y2);
+        draw_rect(annotated, x1, y1, x2, y2);  // 人体框（绿）
+        if (head_bbox) draw_rect(annotated, head_bbox[0], head_bbox[1], head_bbox[2],
+                                 head_bbox[3], kRed);  // 人头框（红）
         drawRoiOverlay(annotated, parseRoiShapes(device));
         std::ofstream f(orig_dir + "/" + img_filename, std::ios::binary);
         auto jpg = encode_jpeg(annotated, 90);
@@ -517,6 +523,8 @@ void StreamProcessor::captureDebug(const ImageRGB & person, const ImageRGB & fra
     entry["image"] = today + "/" + safe_device_name + "/roi/" + img_filename;
     entry["original_image"] = today + "/" + safe_device_name + "/original/" + img_filename;
     entry["bbox"] = json::array({x1, y1, x2, y2});
+    if (head_bbox) entry["head_bbox"] = json::array({head_bbox[0], head_bbox[1],
+                                                     head_bbox[2], head_bbox[3]});
     if (!in_region) entry["outside_roi"] = true;   // 区域内条目无此字段，前端按 false 处理
     if (orient_dropped.is_array() && !orient_dropped.empty())
         entry["orientation_filtered"] = orient_dropped;  // 被朝向过滤丢弃的规则名
@@ -566,7 +574,7 @@ void StreamProcessor::processDetection(const Detection & det, const ImageRGB & f
     if (debug_capture_) {
         try {
             captureDebug(person, frame, x1, y1, x2, y2, is_low_quality, matches,
-                         /*in_region=*/true, orient_dropped);
+                         /*in_region=*/true, orient_dropped, det.head_bbox);
         } catch (const std::exception & e) {
             printf("调试捕获异常: %s\n", e.what());
         } catch (...) {
@@ -605,10 +613,12 @@ void StreamProcessor::processDetection(const Detection & det, const ImageRGB & f
             auto jpg = encode_jpeg(roi, 95);
             f.write((const char *)jpg.data(), (std::streamsize)jpg.size());
         }
-        // 原图画框（绿色 2px）+ 青色区域边界
+        // 原图画框：人体框绿色 2px + 人头框红色 + 青色区域边界
         {
             ImageRGB annotated = frame;
             draw_rect(annotated, x1, y1, x2, y2);
+            draw_rect(annotated, det.head_bbox[0], det.head_bbox[1], det.head_bbox[2],
+                      det.head_bbox[3], kRed);
             drawRoiOverlay(annotated, parseRoiShapes(device));
             std::ofstream f(orig_dir + "/" + img_filename, std::ios::binary);
             auto jpg = encode_jpeg(annotated, 95);
@@ -623,6 +633,8 @@ void StreamProcessor::processDetection(const Detection & det, const ImageRGB & f
         std::string rel_orig = today + "/" + safe_device_name + "/" + safe_rule_name + "/original/" + img_filename;
 
         json bbox = json::array({x1, y1, x2, y2});
+        json head_json = json::array({det.head_bbox[0], det.head_bbox[1],
+                                      det.head_bbox[2], det.head_bbox[3]});
 
         // 检测日志
         json log_entry;
@@ -646,6 +658,7 @@ void StreamProcessor::processDetection(const Detection & det, const ImageRGB & f
         log_entry["image"] = rel_roi;
         log_entry["original_image"] = rel_orig;
         log_entry["bbox"] = bbox;
+        log_entry["head_bbox"] = head_json;
         append_detection_log(log_entry);
 
         // 告警（完整规则信息）
@@ -671,6 +684,7 @@ void StreamProcessor::processDetection(const Detection & det, const ImageRGB & f
         alert["image"] = rel_roi;
         alert["original_image"] = rel_orig;
         alert["bbox"] = bbox;
+        alert["head_bbox"] = head_json;
         alert["low_quality"] = is_low_quality;
         alert["img_size"] = {{"width", w}, {"height", h}};
 

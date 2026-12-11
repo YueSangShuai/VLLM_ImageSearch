@@ -377,6 +377,7 @@
             document.getElementById('modalInfo').innerHTML = `
                 <p><strong>设备名称:</strong> ${esc(e.device_name)}　<strong>时间:</strong> ${formatTime(e.timestamp)}</p>
                 <p><strong>BBox:</strong> [${(e.bbox || []).join(', ')}]${e.low_quality ? '　<span style="color:#999;">低质量</span>' : ''}
+                   ${Array.isArray(e.head_bbox) && e.head_bbox.length === 4 ? `　<span style="color:#c00;">头框: [${e.head_bbox.join(', ')}]</span>` : ''}
                    ${e.outside_roi ? '　<span class="hit-badge hit-out">区域外</span> <span style="color:#888;font-size:13px;">行人不在检测区域内，仅留存图像，未做 VLM 描述与规则匹配</span>' : ''}</p>
                 ${Array.isArray(e.orientation_filtered) && e.orientation_filtered.length ? `
                 <p style="color:#b02a00;"><span class="hit-badge hit-orient">朝向不符</span>

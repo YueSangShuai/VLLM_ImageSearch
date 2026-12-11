@@ -53,7 +53,8 @@ private:
                       int x1, int y1, int x2, int y2, bool low_quality,
                       const json & matches,
                       bool in_region = true,   // false 走区域外轻量路径（不调 VLM/匹配）
-                      const json & orient_dropped = json());  // 朝向事后过滤丢弃的规则名
+                      const json & orient_dropped = json(),
+                      const int *head_bbox = nullptr);  // 人头框（红色），人体框绿色
 
     json device_;
     mutable std::mutex dev_mu_;
