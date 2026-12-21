@@ -20,7 +20,12 @@ def entry_captions(e):
     if caps is None:  # 未内联：从 text_path 文件读取（MARS 中文 json 格式），整文件为一条描述
         with open(e["text_path"], "r", encoding="utf-8") as f:
             cap = " ".join(ln.strip() for ln in f if ln.strip())
+        if not cap:
+            raise SystemExit(f"{e.get('image_path', e.get('id'))} 描述为空，无法构造 caption")
         caps = [cap]
+    # [""] 会被调用方的 or 判真而保留，展开成 image↔空串 pair 静默污染训练
+    if not [c for c in caps if str(c).strip()]:
+        raise SystemExit(f"{e.get('image_path', e.get('id'))} captions 全为空白: {caps}")
     return caps
 
 
