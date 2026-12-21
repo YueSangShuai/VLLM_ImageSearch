@@ -121,3 +121,13 @@ venv/
 # ============================================================
 data.bak*/
 web_vllm_rknn/scripts/eval/w8a8_ab/images/
+
+# ============================================================
+# 追加（2026-12-21）：wevisone 模型/实验数据、attr 训练 json、reranker A/B 隐私数据
+# ============================================================
+/wevisone_vl_rknn/models/
+/wevisone_vl_rknn/artifacts/
+/wevisone_vl_rknn/onnx/
+/wevisone_vl_rknn/data/
+/vit_align/data/json_mars_zh_attr/
+/structbert_npu/rkllm/rr_ab_*
