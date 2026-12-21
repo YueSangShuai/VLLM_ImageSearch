@@ -56,10 +56,11 @@ def expand_cache_paths(patterns):
     return out
 
 
-def read_chunk(path):
-    """读一个提取缓存分片（extract_*.py 产物），返回 dict（feats 转 float32）。"""
+def read_chunk(path, dtype=torch.float32):
+    """读一个提取缓存分片（extract_*.py 产物），返回 dict（feats 直接落到 dtype，
+    不经过 fp32 中转——fp16 缓存整块升 fp32 的 CPU 峰值会让省内存失效）。"""
     d = torch.load(path, map_location="cpu")
-    d["feats"] = d["feats"].float()
+    d["feats"] = d["feats"].to(dtype)
     return d
 
 
@@ -68,12 +69,13 @@ def stack_cache(patterns, want_dim=None, dtype=None):
 
     dtype=None 保持历史行为（read_chunk 升 float32）；给 torch.float16 时缓存
     保持磁盘原生 fp16（训练矩阵 6.6M+ 行 fp32 上卡会超 80G，取 batch 时再升
-    fp32，与「读盘即升」逐位等价）。
+    fp32，与「读盘即升」逐位等价）。dtype 下推到 read_chunk，避免先整块升
+    fp32 再降回的 CPU 驻留峰值。
     """
     feats, ids = [], []
     for p in expand_cache_paths([patterns] if isinstance(patterns, str) else patterns):
-        d = read_chunk(p)
-        feats.append(d["feats"] if dtype is None else d["feats"].to(dtype))
+        d = read_chunk(p, dtype=dtype or torch.float32)
+        feats.append(d["feats"])
         ids.append(d["ids"])
     x = torch.cat(feats)
     if want_dim and x.shape[1] != want_dim:
