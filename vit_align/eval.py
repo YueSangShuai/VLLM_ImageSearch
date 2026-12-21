@@ -13,10 +13,25 @@ import os
 
 import torch
 
-from common import abspath, load_config, stack_cache
+from common import abspath, expand_cache_paths, load_config, read_chunk, stack_cache
 from core.metrics import recall_ap_from_emb
 from core.model import load_model
 from data.dataset import build_index
+
+
+def eval_attr(model, img, img_ids, pattern, device="cuda"):
+    """属性短 query 口径：query 检索整个 test gallery，按 id 判相关（真实检索语义）。
+    缓存自带 ids，不依赖 test caption 行序；entry_pos 仅作溯源校验。"""
+    feats, ids, pos = [], [], []
+    for p in expand_cache_paths([pattern] if isinstance(pattern, str) else pattern):
+        d = read_chunk(p)
+        feats.append(d["feats"])
+        ids.append(d["ids"])
+        pos.append(d["entry_pos"].long())
+    pos = torch.cat(pos)
+    assert int(pos.max()) < img.shape[0], f"{pattern} entry_pos 越界，缓存与图像不匹配"
+    q = model.encode_text(torch.cat(feats).to(device))
+    return recall_ap_from_emb(q, img, torch.cat(ids).to(device), img_ids)
 
 
 def main():
@@ -25,6 +40,10 @@ def main():
     ap.add_argument("--ckpt", default="runs/full/best.pt")
     ap.add_argument("--prefix-cache", default=None,
                     help="test caption 加前缀的文本缓存 glob（extract_text_feats.py --prefix 产物）")
+    ap.add_argument("--attr-cache", default=None,
+                    help="属性短 query 缓存 glob（extract_attr_query.py 产物，行序自描述）")
+    ap.add_argument("--attr-prefix-cache", default=None,
+                    help="属性短 query 加前缀版 glob（线上短查询口径）")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
@@ -68,6 +87,12 @@ def main():
             q = model.encode_text(qx.to(device))
             t2i_p = recall_ap_from_emb(q, img, cap_ids.to(device), img_ids.to(device))
         print(f"[加前缀 query] t2i: " + "  ".join(f"{k} {v:.4f}" for k, v in t2i_p.items()))
+
+    for label, pat in (("短query", args.attr_cache), ("短query+前缀", args.attr_prefix_cache)):
+        if pat:
+            with torch.no_grad():
+                r = eval_attr(model, img, img_ids, pat, device)
+            print(f"[{label}] t2i: " + "  ".join(f"{k} {v:.4f}" for k, v in r.items()))
 
 
 if __name__ == "__main__":

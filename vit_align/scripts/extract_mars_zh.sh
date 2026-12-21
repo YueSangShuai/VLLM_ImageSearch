@@ -3,6 +3,7 @@
 # 用法: bash scripts/extract_mars_zh.sh text    # BGE 文本向量（默认；train ~30min + test ~5min）
 #       bash scripts/extract_mars_zh.sh image   # 图像向量：复用 qwen_classifer 旧缓存转换（~40-60min）
 #       bash scripts/extract_mars_zh.sh all     # 先 image 后 text
+#       bash scripts/extract_mars_zh.sh attr    # 属性短 query：内联训练 json + 全量文本(mtrain_at) + test 短query缓存
 # 全程幂等：.done / 分块已存在即跳过，中断重跑同命令续上。
 # （不复用旧缓存时才需要 tools/extract_image_feats.py 从视觉塔硬提，要几天）
 set -uo pipefail
@@ -27,5 +28,20 @@ if [[ "$MODE" == all || "$MODE" == text ]]; then
   [ -z "$(ls cache/mtrain_t_c*.pt 2>/dev/null)" ]  && run "$PY" tools/extract_text_feats.py --config $CFG --json $TRAIN --name mtrain_t --batch-size 512
   [ -z "$(ls cache/mtest_t_c*.pt  2>/dev/null)" ]  && run "$PY" tools/extract_text_feats.py --config $CFG --json $TEST  --name mtest_t --batch-size 512
   [ -z "$(ls cache/mtest_t_q_c*.pt 2>/dev/null)" ] && run "$PY" tools/extract_text_feats.py --config $CFG --json $TEST  --name mtest_t_q --prefix --batch-size 512
+fi
+CFG_ATTR=configs/mars_zh_attr.yaml
+JA=data/json_mars_zh_attr
+TRAIN_ATTR="$JA/SYNTH_train_zh.json $JA/MARS_val_zh.json $JA/MARS_train_zh.json $JA/PAB_val_zh.json $JA/PAB_train_zh.json $JA/PA100K_train_zh.json $JA/19w_train_zh.json $JA/T4V1_train_zh.json $JA/T4V2_train_zh.json"
+if [[ "$MODE" == attr ]]; then
+  # 属性短 query 全链路（幂等）：内联 json -> 全量文本缓存 mtrain_at（captions 展开~13.5M）
+  #                     -> test 短 query 缓存 mtest_a / mtest_aq（上线短查询口径，与 t 系命名隔离）
+  [ -f "$JA/_meta.json" ] || run "$PY" tools/make_attr_json.py --config $CFG_ATTR
+  [ -f cache/mtrain_at.done ] || {
+    run "$PY" tools/extract_text_feats.py --config $CFG_ATTR --json $TRAIN_ATTR --name mtrain_at --batch-size 512
+    touch cache/mtrain_at.done; }
+  [ -f cache/mtest_a.done ] || {
+    run "$PY" tools/extract_attr_query.py --config $CFG_ATTR --name mtest_a
+    run "$PY" tools/extract_attr_query.py --config $CFG_ATTR --name mtest_aq --prefix
+    touch cache/mtest_a.done; }
 fi
 echo "== 提取完成 ($MODE) $(date '+%m-%d %H:%M')" | tee -a "$LOG"

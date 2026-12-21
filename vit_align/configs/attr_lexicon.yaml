@@ -1,0 +1,64 @@
+# 属性键 -> 中文短语（属性短 query 模板词表，data/attr_query.py 读取）
+# 排除说明：
+#   hair_length  —— 99.5% 为 -1 且 0/1 语义未知，不用
+#   Front/Side/Back —— 姿态/视角，线上 query 几乎不说，不用
+#   attributes_path/text_path 等 —— 非属性列，代码内黑名单
+# 短语按"属性罗列式"短句设计：名词短语/动宾短语，子句用「、」连接。
+# 例：一名年轻女性行人，戴眼镜，背双肩包，上装白色短袖，下装黑色长裤。
+
+Female: "女性"
+AgeOver60: "老年人"
+Age18-60: "中年人"
+AgeLess18: "小孩"
+
+Hat: "戴帽子"
+Glasses: "戴眼镜"
+HandBag: "手提包"
+ShoulderBag: "单肩包"
+Backpack: "背双肩包"
+HoldObjectsInFront: "手持物品"
+
+ShortSleeve: "短袖上衣"
+LongSleeve: "长袖上衣"
+UpperStride: "上装条纹"
+UpperLogo: "上装带图案logo"
+UpperPlaid: "上装格子"
+UpperSplice: "上装拼色"
+LowerStripe: "下装条纹"
+LowerPattern: "下装带图案"
+LongCoat: "长款外套"
+Trousers: "长裤"
+Shorts: "短裤"
+Skirt&Dress: "裙子或连衣裙"
+boots: "穿靴子"
+
+# 上装颜色（ustriped_color/umulticolor 是花纹不是颜色，单独放花纹组）
+ublack: "上装黑色"
+ugray: "上装灰色"
+ugreen: "上装绿色"
+uwhite: "上装白色"
+upurple: "上装紫色"
+ured: "上装红色"
+ubrown: "上装棕色"
+uyellow: "上装黄色"
+upink: "上装粉色"
+uorange: "上装橙色"
+ubeige: "上装米色"
+ustriped_color: "上装多色条纹"
+umulticolor: "上装混杂色"
+
+# 下装颜色
+lwhite: "下装白色"
+lpink: "下装粉色"
+lred: "下装红色"
+lgreen: "下装绿色"
+lyellow: "下装黄色"
+lpurple: "下装紫色"
+lbrown: "下装棕色"
+lblack: "下装黑色"
+lorange: "下装橙色"
+lblue: "下装蓝色"
+lgray: "下装灰色"
+lbeige: "下装米色"
+lstriped_color: "下装多色条纹"
+lmulticolor: "下装混杂色"

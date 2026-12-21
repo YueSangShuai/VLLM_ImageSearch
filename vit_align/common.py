@@ -63,12 +63,17 @@ def read_chunk(path):
     return d
 
 
-def stack_cache(patterns, want_dim=None):
-    """按文件名序拼接分块 -> feats [N,D] float32, ids [N]。"""
+def stack_cache(patterns, want_dim=None, dtype=None):
+    """按文件名序拼接分块 -> feats [N,D], ids [N]。
+
+    dtype=None 保持历史行为（read_chunk 升 float32）；给 torch.float16 时缓存
+    保持磁盘原生 fp16（训练矩阵 6.6M+ 行 fp32 上卡会超 80G，取 batch 时再升
+    fp32，与「读盘即升」逐位等价）。
+    """
     feats, ids = [], []
     for p in expand_cache_paths([patterns] if isinstance(patterns, str) else patterns):
         d = read_chunk(p)
-        feats.append(d["feats"])
+        feats.append(d["feats"] if dtype is None else d["feats"].to(dtype))
         ids.append(d["ids"])
     x = torch.cat(feats)
     if want_dim and x.shape[1] != want_dim:

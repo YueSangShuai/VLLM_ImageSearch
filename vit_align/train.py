@@ -56,25 +56,31 @@ def main():
     device = "cuda" if torch.cuda.is_available() else "cpu"
     json_dir = abspath(cfg["data"]["json_dir"])
     # json_dir 下按文件名取；train_jsons/test_jsons 可给列表（多数据集），不给则退回 train.json/test.json
-    def _jl(key, default):
+    # train_json_dir 可单独指（attr 版训练 json 与 test 原始 json 不同目录时用）
+    train_dir = abspath(cfg["data"].get("train_json_dir", json_dir))
+
+    def _jl(key, default, base=None):
         v = cfg["data"].get(key, default)
         v = v if isinstance(v, list) else [v]
-        return [os.path.join(json_dir, x) for x in v]
-    train_json = _jl("train_jsons", "train.json")
+        return [os.path.join(base or json_dir, x) for x in v]
+    train_json = _jl("train_jsons", "train.json", train_dir)
     test_json = _jl("test_jsons", "test.json")
 
     # ---- 训练缓存：图像 [Ni,2048]，caption [Nc,512] ----
     # text.live: true 时文本侧不落盘缓存，启动时用 BGE 现场推理（BGE 冻结，全程等价）
     live_txt = str(cfg["text"].get("live", False)).lower() == "true"
     entries, captions, cap_ids, pairs = build_index(train_json)
-    img_x, img_ids = stack_cache(tcfg["img_cache"], cfg["vision"]["feat_dim"])
+    # 训练矩阵原生 fp16 上卡（batch 时升 fp32，与历史 fp32 逐位等价）；eval 矩阵不动
+    img_x, img_ids = stack_cache(tcfg["img_cache"], cfg["vision"]["feat_dim"],
+                                 dtype=torch.float16)
     if img_x.shape[0] != len(entries):
         raise SystemExit(f"图像缓存 {img_x.shape[0]} != json 条目 {len(entries)}，请先重新提取")
     if live_txt:
         from core.text import live_encode
-        txt_x = live_encode(captions, cfg["text"])
+        txt_x = live_encode(captions, cfg["text"]).half()
     else:
-        txt_x, _ = stack_cache(tcfg["txt_cache"], cfg["text"]["feat_dim"])
+        txt_x, _ = stack_cache(tcfg["txt_cache"], cfg["text"]["feat_dim"],
+                               dtype=torch.float16)
         if txt_x.shape[0] != len(captions):
             raise SystemExit(f"文本缓存 {txt_x.shape[0]} != caption 数 {len(captions)}")
     ds = PairDataset(img_x.to(device), txt_x.to(device), pairs)

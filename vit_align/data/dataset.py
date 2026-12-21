@@ -13,6 +13,17 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import load_entries  # noqa: E402
 
 
+def entry_captions(e):
+    """单条目 -> caption 列表（内联 captions / text，或从 text_path 文件读，规范形：
+    逐行 strip + 行间空格 join）。build_index 与 make_attr_json 共用保证同口径。"""
+    caps = e.get("captions") or ([e["text"]] if "text" in e else None)
+    if caps is None:  # 未内联：从 text_path 文件读取（MARS 中文 json 格式），整文件为一条描述
+        with open(e["text_path"], "r", encoding="utf-8") as f:
+            cap = " ".join(ln.strip() for ln in f if ln.strip())
+        caps = [cap]
+    return caps
+
+
 def build_index(json_paths):
     """-> images (json 条目列表，顺序即图像缓存顺序),
         captions (list[str]), cap_ids (tensor long),
@@ -21,12 +32,7 @@ def build_index(json_paths):
     entries = load_entries(json_paths)
     captions, cap_ids, pairs = [], [], []
     for img_pos, e in enumerate(entries):
-        caps = e.get("captions") or ([e["text"]] if "text" in e else None)
-        if caps is None:  # 未内联：从 text_path 文件读取（MARS 中文 json 格式），整文件为一条描述
-            with open(e["text_path"], "r", encoding="utf-8") as f:
-                cap = " ".join(ln.strip() for ln in f if ln.strip())
-            caps = [cap]
-        for txt in caps:
+        for txt in entry_captions(e):
             pairs.append((img_pos, len(captions), int(e["id"])))
             captions.append(txt)
             cap_ids.append(int(e["id"]))
@@ -37,11 +43,12 @@ class PairDataset:
     """缓存矩阵 + pair 索引的轻量训练集（全部驻留内存，batch 时才上 GPU）。"""
 
     def __init__(self, img_matrix, txt_matrix, pairs):
-        self.img = img_matrix          # [Ni, 2048] float32
-        self.txt = txt_matrix          # [Nc, 512]  float32
-        p = torch.tensor(pairs, dtype=torch.long, device=self.img.device)
-        self.img_pos = p[:, 0]
-        self.cap_pos = p[:, 1]
+        """img/txt_matrix 可为 fp16（省显存），batch() 取数后升 fp32。"""
+        self.img = img_matrix          # [Ni, 2048] float16/32
+        self.txt = txt_matrix          # [Nc, 512]  float16/32
+        p = torch.from_numpy(_pairs_np(pairs)).to(self.img.device)   # 千万级 tuple 列表
+        self.img_pos = p[:, 0]                                       # 走 numpy 中转，
+        self.cap_pos = p[:, 1]                                       # torch.tensor(list) 太慢
         self.ids = p[:, 2]
 
     def __len__(self):
@@ -50,4 +57,9 @@ class PairDataset:
     def batch(self, idx):
         ip = self.img_pos[idx]
         cp = self.cap_pos[idx]
-        return self.img[ip], self.txt[cp], self.ids[idx]
+        return self.img[ip].float(), self.txt[cp].float(), self.ids[idx]
+
+
+def _pairs_np(pairs):
+    import numpy as np
+    return np.asarray(pairs, dtype=np.int64)
