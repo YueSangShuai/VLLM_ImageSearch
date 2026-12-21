@@ -1,0 +1,29 @@
+#!/bin/bash
+# 主机侧流水：板端 fp16 GET_LOGITS 逐步 dump（每步 610MB，跑→拉→板删，板盘只需 1 步余量）。
+# 全程 pkill 线上服务，跑完重启。用法：bash run_cross_ab_loop.sh [key] [steps]
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+KEY="${1:-04}"
+STEPS="${2:-0 1 2 3 4}"
+OUT="$HERE/../../data/cross_ab"
+mkdir -p "$OUT"
+
+echo "== 拉板端 runner =="
+python3 "$HERE/scp_pi.py" push --dest /home/pi/wevisone_test/ "$HERE/run_cross_ab_dump_board.sh"
+
+# 先停服务一次，之后 SKIP_SVC=1 逐步跑
+python3 "$HERE/ssh_pi.py" "pkill -x web_vllm_rknn || true; sleep 2; true" >/dev/null 2>&1 || true
+
+for S in $STEPS; do
+  echo "== board dump step $S =="
+  python3 "$HERE/ssh_pi.py" "SKIP_SVC=1 bash /home/pi/wevisone_test/run_cross_ab_dump_board.sh $KEY $S" 2>&1 | tail -4
+  python3 "$HERE/scp_pi.py" pull "/home/pi/wevisone_test/probe_out/cross_${KEY}_fp16/mode2/step00${S}.f32" --dest "$OUT" || { echo "pull step$S 失败"; exit 1; }
+  python3 "$HERE/ssh_pi.py" "rm -f /home/pi/wevisone_test/probe_out/cross_${KEY}_fp16/mode2/step00${S}.f32" >/dev/null 2>&1
+  ls -la "$OUT/step00${S}.f32"
+done
+
+echo "== 拉 steps.jsonl =="
+python3 "$HERE/scp_pi.py" pull "/home/pi/wevisone_test/probe_out/cross_${KEY}_fp16/mode2/steps.jsonl" --dest "$OUT/board_steps" || true
+echo "== 重启线上服务 =="
+python3 "$HERE/ssh_pi.py" "bash /home/web_vllm_rknn/start_svc_board.sh" 2>&1 | tail -1 || true
+echo LOOP_DONE

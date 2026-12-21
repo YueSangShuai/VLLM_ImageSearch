@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""板端（RK3588）视觉塔 RKNN NPU 前向（ctypes 直调 librknnrt，无 rknnlite）。
+喂 NHWC uint8（与板端 C++ 一致，mean/std=0.5*255 已烘焙进 .rknn 出厂配置），
+输出 float32 embedding 存 npy，供主机与 ONNX CPU 仿真对拍。
+
+用法（板上）：python3 board_vision_npu.py <model.rknn> <pixel_nhwc_u8.npy> <out_npy> [lib]
+  pixel_nhwc_u8.npy: (1,H,W,3) 或 (H,W,3) uint8
+"""
+import ctypes, sys
+import numpy as np
+
+u32 = ctypes.c_uint32
+
+
+class RknnInput(ctypes.Structure):
+    _fields_ = [("index", u32), ("buf", ctypes.c_void_p), ("size", u32),
+                ("pass_through", ctypes.c_uint8), ("type", ctypes.c_int),
+                ("fmt", ctypes.c_int)]
+
+
+class RknnOutput(ctypes.Structure):
+    _fields_ = [("want_float", ctypes.c_uint8), ("is_prealloc", ctypes.c_uint8),
+                ("index", u32), ("buf", ctypes.c_void_p), ("size", u32)]
+
+
+class InOutNum(ctypes.Structure):
+    _fields_ = [("n_input", u32), ("n_output", u32),
+                ("reserved", ctypes.c_uint8 * 60)]
+
+
+class TensorAttr(ctypes.Structure):
+    _fields_ = [("index", u32), ("n_dims", u32),
+                ("dims", u32 * 16), ("name", ctypes.c_char * 256),
+                ("n_elems", u32), ("size", u32), ("fmt", ctypes.c_int),
+                ("type", ctypes.c_int), ("qnt_type", ctypes.c_int),
+                ("fl", ctypes.c_int8), ("zp", ctypes.c_int32),
+                ("scale", ctypes.c_float), ("w_stride", u32),
+                ("size_with_stride", u32), ("pass_through", ctypes.c_uint8),
+                ("h_stride", u32)]
+
+
+def main():
+    model, px_path, out_npy = sys.argv[1:4]
+    lib = sys.argv[4] if len(sys.argv) > 4 else "/home/web_vllm_rknn/lib/librknnrt.so"
+
+    px = np.load(px_path)
+    if px.ndim == 4:
+        px = px[0]
+    px = np.ascontiguousarray(px, dtype=np.uint8)
+    h, w, c = px.shape
+
+    L = ctypes.CDLL(lib)
+    ctx = ctypes.c_void_p()
+    blob = open(model, "rb").read()
+    buf = ctypes.create_string_buffer(blob, len(blob))
+    rc = L.rknn_init(ctypes.byref(ctx), buf, u32(len(blob)), u32(0), None)
+    assert rc == 0, f"rknn_init {rc}"
+
+    io = InOutNum()
+    assert L.rknn_query(ctx, 0, ctypes.byref(io), ctypes.sizeof(io)) == 0
+    print(f"inputs={io.n_input} outputs={io.n_output}")
+    for i in range(io.n_input):
+        a = TensorAttr(); a.index = i
+        L.rknn_query(ctx, 1, ctypes.byref(a), ctypes.sizeof(a))
+        print(f"  in[{i}] {a.name.decode()} dims={list(a.dims[:a.n_dims])} type={a.type} fmt={a.fmt}")
+    for i in range(io.n_output):
+        a = TensorAttr(); a.index = i
+        L.rknn_query(ctx, 2, ctypes.byref(a), ctypes.sizeof(a))
+        print(f"  out[{i}] {a.name.decode()} dims={list(a.dims[:a.n_dims])} type={a.type}")
+    assert io.n_input == 1, f"expect 1 input (grid baked), got {io.n_input}"
+
+    ins = (RknnInput * 1)()
+    ins[0].index = 0
+    ins[0].buf = px.ctypes.data_as(ctypes.c_void_p)
+    ins[0].size = u32(px.nbytes)
+    ins[0].pass_through = 0
+    ins[0].type = 3          # RKNN_TENSOR_UINT8
+    ins[0].fmt = 1           # RKNN_TENSOR_NHWC
+    assert L.rknn_inputs_set(ctx, 1, ins) == 0, "inputs_set"
+    assert L.rknn_run(ctx, None) == 0, "run"
+
+    outs = (RknnOutput * io.n_output)()
+    for j in range(io.n_output):
+        outs[j].index = j
+        outs[j].want_float = 1
+        outs[j].is_prealloc = 0
+    assert L.rknn_outputs_get(ctx, io.n_output, outs, None) == 0, "outputs_get"
+
+    results = []
+    for j in range(io.n_output):
+        arr = np.ctypeslib.as_array(
+            (ctypes.c_float * (outs[j].size // 4)).from_address(outs[j].buf)).copy()
+        results.append(arr)
+        print(f"  out[{j}] size={outs[j].size}B elems={arr.shape}")
+    L.rknn_outputs_release(ctx, io.n_output, outs)
+    L.rknn_destroy(ctx)
+
+    np.save(out_npy, results[0] if len(results) == 1 else results, allow_pickle=(len(results) > 1))
+    print("saved", out_npy)
+
+
+if __name__ == "__main__":
+    main()
