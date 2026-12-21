@@ -1,0 +1,228 @@
+# 评审报告 858 修复清单（提交 f2b1eb6）
+
+> 来源：`mistake/mistake.md`（open-code-review · 211 条：严重 22 · 警告 120 · 提示 69）。
+> 修复流程约定（每条）：**核实 → 修复 → 语法校验（bash -n / py_compile）→ commit → `git push origin main` + `git push zk` → 双推成功后才打勾 → 下一条**。
+> commit message 规范：`解决评审报告 858 列出的提交 f2b1eb6 的以下问题: #<编号> <摘要>`。
+> 同一文件同根因的多条可并入同一 commit，勾选项在行尾标注 `(#编号)`。核实为误报的标 `[x] 不修(误报: 原因)` 并在正文留一句依据。
+
+图例：`[ ]` 待处理 ｜ `[x]` 已修复并双推 ｜ `[x] 不修` 核实后跳过
+
+## 严重（22）
+
+- [x] #1 `.gitignore:133` — [安全/隐私 critical] `rr_ab_*` 规则漏掉了 txt 产物，隐私数据有入库风险 ｜ commit 775ce6c ｜ 核实：check-ignore 证明 txt 已被通配覆盖（评审误判），仍按建议补 `!rr_ab_summary*.md` 白名单+注释
+- [ ] #2 `vit_align/common.py:75` — `stack_cache` 的 dtype 参数达不到注释宣称的省内存效果：`read_chunk` 内部无条件执行 `d["feats"] = d["feats"].float(
+- [ ] #3 `vit_align/data/attr_query.py:156` — 这里判断「正属性≥2」时遍历的是条目的全部列（仅排除 `NON_ATTR_KEYS` 与 `hair_length`），而后续能否生成 query 用的是 `pos_attrs()
+- [ ] #4 `vit_align/data/dataset.py:19` — `entry_captions` 是 `build_index` 抽取出来的共用函数，但 `make_attr_json.py` 在源 json 已带 `captions`/`te
+- [ ] #5 `wevisone_vl_rknn/export_onnx.py,wevisone_vl_rknn/scripts/download_model.sh,wevisone_vl_rknn/scripts/export_rkllm.sh,wevisone_vl_rknn/scripts/export_rkllm_fp16.sh,wevisone_vl_rknn/scripts/export_vision.sh,wevisone_vl_rknn/scripts/make_compat_dir.sh,wevisone_vl_rknn/scripts/prepare_quant_data.sh,wevisone_vl_rknn/scripts/rkllm.h,wevisone_vl_rknn/scripts/rkllm_logit_probe.py,wevisone_vl_rknn/scripts/yolo_crosscheck.py:0` — `mkdir -p "$WORK" && cd "$WORK"` 同样存在 `[ -e ] && ...` 之外的第二条短路语句问题：若 `cd` 失败则 `cp -r "$HER
+- [ ] #6 `wevisone_vl_rknn/scripts/analyze_constrained_spike.py:8` — 协议 token id 仍是硬编码字面值，而本脚本的定位就是消费 `dump_protocol_ids.py` 产出的 `protocol_ids.json`（`rkllm_con
+- [ ] #7 `wevisone_vl_rknn/scripts/analyze_constrained_spike.py:32` — `seq` 重建逻辑把 `injected` 逐个分配给 `r.get("overridden")` 为真的 step，但 `rkllm_constrained_probe.py`
+- [ ] #8 `wevisone_vl_rknn/scripts/board_pull_npu_emb.sh:25` — `timeout 40` 包在主机侧 `ssh_pi.py` 外层、而内层 `ssh_pi.py` 自身默认/传入超时是 30s（`ssh_pi.py:19` 会吞掉第一个数字参数
+- [ ] #9 `wevisone_vl_rknn/scripts/compare_bf16_w8a8.py:15` — `parse(txt)` 中 `n_coord = [int(v) for v in n_coord if int(v) <= 1000]` 先过滤掉 >1000 的坐标，然后 `
+- [ ] #10 `wevisone_vl_rknn/scripts/compare_bf16_w8a8.py:58` — `main(bf16_path, board_path)` 直接 `line.strip().split("|", 1)` 解析板端文件，但生成 `full_board.txt` 
+- [ ] #11 `wevisone_vl_rknn/scripts/compare_bf16_w8a8_fp16.py:0` — `parse_board` 只匹配 `[<id>_debug...] 末次输出(N字): ...`，但生成 `full_board.txt` / `fp16_board.txt` 
+- [ ] #12 `wevisone_vl_rknn/scripts/deploy/find_board.py:20` — `find_board.py` 把板子密码 `pi` 硬编码在源码里（第 21 行 `sp.sendline("pi")`），配合上面拼出的 `pi@{ip}` 登录串，属于明文凭
+- [ ] #13 `wevisone_vl_rknn/scripts/deploy/run_cross_ab_dump_board.sh:31` — `run_mode()` 里 `lib.rkllm_run` 若返回非 0（NPU 忙/内存不足/模型被上一轮占用），回调一次都不会执行，`steps.jsonl` 就是空文件、也
+- [ ] #14 `wevisone_vl_rknn/scripts/deploy/run_cross_ab_loop.sh:26` — `pull` 到 `$OUT/board_steps` 这一行存在两个问题：1) `scp_pi.py` 是把远端文件放进 `dest` 目录（`args += [remote..
+- [ ] #15 `wevisone_vl_rknn/scripts/deploy/run_fix_probe_board.sh:44` — 脚本末尾直接展开两个可能为空的数组，但只开了 `set -uo pipefail`（未开 `set -u` 的除外）：bash 在 `set -u`（即 `-o nounset`，
+- [ ] #16 `wevisone_vl_rknn/scripts/dump_protocol_ids.py:35` — `tk.encode(t, add_special_tokens=False)` 对 `' '`、`','`、`'none'` 以及未注册为 special/added token
+- [ ] #17 `wevisone_vl_rknn/scripts/export_vision.sh:20` — `[ -e ... ] && mv ...` 在 `set -euo pipefail` 下会击穿脚本：当 `onnx/qwen3-vl_vision.onnx` 不存在（首次运行
+- [ ] #18 `wevisone_vl_rknn/scripts/inject_npu_embed_bf16.py:43` — `out` 的 key 是 `os.path.basename(f)[:2]`，只能正确覆盖两位编号（`04`、`12`）；而 `board_pull_npu_emb.sh` 拉回
+- [ ] #19 `wevisone_vl_rknn/scripts/rkllm_constrained_probe.py:320` — `input_type` 枚举值与 `rkllm.h` 定义不一致：`RKLLM_INPUT_PROMPT=0 / RKLLM_INPUT_TOKEN=1 / RKLLM_INPU
+- [ ] #20 `wevisone_vl_rknn/scripts/rkllm_constrained_probe.py:273` — `r.logits.logits` 是 `POINTER(c_float)`，当 runtime 回传 NULL 指针时（收尾步、或 GET_LOGITS 缓冲已释放的异常场景），
+- [ ] #21 `wevisone_vl_rknn/scripts/rkllm_constrained_probe.py:321` — `n_tokens` 未赋值：`RKLLMTokenInput` 是 `{int32_t* input_ids; size_t n_tokens;}`，而上面 `memset` 已
+- [ ] #22 `wevisone_vl_rknn/scripts/rkllm_constrained_probe.py:191` — `feed()` 与 `mask_illegal()` 的约束集不一致：`mask_illegal` 只在「坐标不足 4」时屏蔽闭合/EOS，对新开标签（`<box>`/`<poi
+
+## 警告（120）
+
+- [ ] #23 `.gitignore:128` — [正确性/可维护性 medium] 三条目录级忽略会把脚本产物一并吞掉，且 `_compat457` 落在规则覆盖之外
+- [ ] #24 `.gitignore:131` — `run_cross_ab_loop.sh` 把板端产物拉回 `$HERE/../../data/cross_ab`（即 `wevisone_vl_rknn/data/cross_
+- [ ] #25 `.gitignore:128` — 与已确认的 `make_compat_dir.sh` 产出 `models/WeVisOne-VL-2B-compat457/` 不在 `/wevisone_vl_rknn/mod
+- [ ] #26 `.gitignore:126` — 本批忽略规则只挡住了 `.npy`（第 19 行全局）一类产物，图/文本类实验数据仍会入库：
+- [ ] #27 `structbert_npu/rkllm/cmp_rr_ab.py:42` — `va` 是两个 rank 数组标准差的乘积
+- [ ] #28 `structbert_npu/rkllm/export_reranker_v2.py:69` — `json.dump(calib, open(ds, "w"), ...)` 未用 with，calib.json 是本变体激活量化的唯一校准输入；若写入未完成就进入 `llm.b
+- [ ] #29 `structbert_npu/rkllm/export_reranker_v2.py:54` — `seen_docs` 跨 query 累积，未在每个 query 迭代时重置
+- [ ] #30 `structbert_npu/rkllm/export_reranker_v2_hyb.py:69` — 与 export_reranker_v2.py 同样的两处问题：写 calib.json 未用 with（校准集写入不完整会被静默带入 build，产出“看着成功”的劣化模型）；`
+- [ ] #31 `structbert_npu/rkllm/export_reranker_v2_hyb.py:54` — 与 export_reranker_v2.py 相同：`seen_docs` 跨所有 query 累积，band 0/1 中后续 query 的候选 doc 若已被先前 query
+- [ ] #32 `structbert_npu/rkllm/gen_rr_ab.py:150` — 作为下游三处脚本（cmp_rr_ab.py / export_reranker_v2*.py / bge_cascade_check.py）的唯一基准产物，这里的 `json.du
+- [ ] #33 `structbert_npu/rkllm/gen_rr_ab.py:117` — `maxlen` 已计算并打印，但未与下游 `max_context=512`（rerank_bench.cpp:47、export 脚本）做校验
+- [ ] #34 `structbert_npu/scripts/bge_cascade_check.py:54` — 脚本注释声明“口径 = 线上 web_vllm_rknn/cpp”，但线上 text_embedder.cpp 的 tokenize() 在切词前对文本做了 `lower_cp`（
+- [ ] #35 `structbert_npu/scripts/bge_cascade_check.py:40` — `idx` 只与 "v2 w8a8" 取交集，但内层循环遍历整个 `board`
+- [ ] #36 `structbert_npu/scripts/bge_cascade_check.py:60` — `spos`（正例 BGE 分数数组）和 `len(pos)` 在 `pos` 为空时会分别触发 numpy `IndexError` 和 Python `ZeroDivision
+- [ ] #37 `vit_align/data/attr_query.py:153` — `attr_query.py` 是本次新增的、直接决定训练样本与评测口径的“造数据”模块，但整个仓库没有任何单测（无 `tests/`、无 `*_test.py`），仅靠 12-1
+- [ ] #38 `vit_align/data/attr_query.py:76` — docstring 承诺「随机保留 >=keep_ratio 的正属性 + 子句乱序」，但实现里 `n = max(min_keep, round(len(pa)*keep_rat
+- [ ] #39 `vit_align/eval.py:31` — `entry_pos` 只是被收集并做了上界断言，从未参与任何对齐/重排：`recall_ap_from_emb(q, img, ids, img_ids)` 完全依赖缓存行序与 
+- [ ] #40 `vit_align/eval.py:31` — `entry_pos` 由 `extract_attr_query.py` 以 int32 存盘（可生成 query 的条目会被跳过，缓存行数可能为 0），此时 `torch.ca
+- [ ] #41 `vit_align/eval.py:31` — 两处小问题：①`assert` 做运行时越界校验会被 `python -O` 直接剔除（本仓其他缓存校验用的是 `raise SystemExit`，如 train.py:77/9
+- [ ] #42 `vit_align/scripts/extract_mars_zh.sh:38` — `run "$PY" tools/extract_text_feats.py ...` 之前没有任何 json 存在性检查，而 `make_attr_json.py` 的产物目录 
+- [ ] #43 `vit_align/scripts/extract_mars_zh.sh:38` — `attr` 模式里 `touch cache/mtrain_at.done` / `touch cache/mtest_a.done` 走的是 shell 重定向块 `{ ...
+- [ ] #44 `vit_align/tools/extract_attr_query.py:70` — `img_rows` 累加的是「当前 json」的条目数，即 entry_pos 的基准假设是 test 图像缓存 `mtest_i` 的行序 = 各 test json 按 `t
+- [ ] #45 `vit_align/tools/extract_attr_query.py:91` — 新增 `--mode span` 与默认 `canon` 共用同一个输出文件名 `{name}_c0_nN.pt`，落盘 dict 里也没有记录 `mode` 字段
+- [ ] #46 `vit_align/tools/extract_attr_query.py:91` — `extract_attr_query.py` 的缓存命名/幂等与 `train_mars_zh.sh` 的 glob 不一致，会意外把旧口径缓存当新口径使用：
+- [ ] #47 `vit_align/tools/extract_attr_query.py:54` — `--prefix` 与 `--mode` 两个会改变缓存内容的开关都没有进入输出文件名（仅靠调用方手改 `--name`），而且 `cache_dir` 用的是 `abspath
+- [ ] #48 `vit_align/tools/extract_attr_query.py:56` — span 分支里 `cap = " ".join(entry_captions(e))` 会逐条目 `open(e["text_path"])` 读文件（MARS 中文 json 
+- [ ] #49 `vit_align/tools/make_attr_json.py:60` — 这里用 `open(...)` 读取词表文件计算哈希，但从未关闭，也未经 `with` 管理（异常路径下句柄不会释放）
+- [ ] #50 `vit_align/train.py:80` — 与已确认问题同源但需补充一点：即使在有 CUDA 的机器上，这个调用也丢掉了外层 `device`，而 `live_encode` 内部 `BGETextTower(device=
+- [ ] #51 `web_vllm_rknn/cpp/src/server.cpp:891` — server.cpp:891-893 把 `file` 直接拼进 JSON 的 `url` 字段，而 `search.html:142/145` 用 `img.src = item
+- [ ] #52 `web_vllm_rknn/cpp/src/server.cpp:891` — 这里给 `url` 加前缀只解决了代理 404，但 `file` 仍未做与 `safe_relpath()` 同样的约束（`!s.empty() && s.find("..")==
+- [ ] #53 `wevisone_vl_rknn/scripts/analyze_constrained_spike.py:62` — `analyze()` 里 `for t in seq` 直接当 token id 使用，但日志中占位步的 `emitted` 为 `0`，会被归入“非坐标、非标签”而不影响统计；
+- [ ] #54 `wevisone_vl_rknn/scripts/analyze_constrained_spike.py:60` — `except FileNotFoundError` 只护住了 `open(sp)`，但 `analyze()` 内还有 `json.loads(l)` 可能抛 `json.JSO
+- [ ] #55 `wevisone_vl_rknn/scripts/bf16_logits_prefix.py:32` — `arr = np.load(...)` 后直接 `arr[0]`/`arr[1..3]` 假设 npy 里恰好有 4 段，但 `board_vision_npu.py` 只有在 
+- [ ] #56 `wevisone_vl_rknn/scripts/bf16_logits_prefix.py:48` — 图片定位用 `next(f for f in os.listdir(IMGDIR) if f.startswith(a.key))`：若目录不存在会先抛 `FileNotFound
+- [ ] #57 `wevisone_vl_rknn/scripts/board_pull_npu_emb.sh:28` — `mv -f ... 2>/dev/null` 把「板端跑失败 / pull 未落地」与「重命名成功」两种情况一并静默：一旦某张图的 emb 缺失，`data/npu_emb/$n
+- [ ] #58 `wevisone_vl_rknn/scripts/board_pull_npu_emb.sh:27` — 一次 `scp` 传 6 个远端文件：test.md 2026-12-17 已明确记录「scp_pi.py 多文件一次拉取会中途卡死，逐张拉」，本脚本（以及上面的 push）又退回
+- [ ] #59 `wevisone_vl_rknn/scripts/board_pull_npu_emb.sh:28` — 第 25 行把线上服务直接 pkill，但全脚本没有任何重启路径：同批 `deploy/run_cross_ab_loop.sh:15/28` 的做法是“先 `pkill -x w
+- [ ] #60 `wevisone_vl_rknn/scripts/board_vision_npu.py:49` — `h, w, c = px.shape` 只在三通道（NHWC）时成立：文档虽写了接受 (1,H,W,3)/(H,W,3)，但没有校验，若喂入 NCHW（4 维取 `px[0]` 
+- [ ] #61 `wevisone_vl_rknn/scripts/board_vision_npu.py:98` — 多输出时用 `allow_pickle=True` 的对象数组存盘，而仓库内下游消费者是按 `len(arr)==4` / `arr[0..3]` 解析的（如 make_probe
+- [ ] #62 `wevisone_vl_rknn/scripts/board_vision_npu.py:43` — 此处按位置 `sys.argv[1:4]` 取参数，但脚本自己的调用示例把 `[lib]` 写成第 4 个可选位置参数；而部署用的 `board_pull_npu_emb.sh` 
+- [ ] #63 `wevisone_vl_rknn/scripts/check_vocab.sh:19` — 脚本内注释宣称“1001 个 <0>..<1000> 坐标 token 全部为普通 added token”“坐标 token 为普通 vocab 条目，板端按文本解析即可”，这是
+- [ ] #64 `wevisone_vl_rknn/scripts/compare_bf16_w8a8.py:22` — `parse(txt)` 中 `refuse = "none" in txt.lower()` 会把任何含 "none" 子串的输出都判成拒识，而词汤分支 `if soup and
+- [ ] #65 `wevisone_vl_rknn/scripts/compare_bf16_w8a8.py:27` — `trunc_2pt` 判定 `leftover in (2, 3)` 与 `boxes` 非空的组合：当输出共 6 个坐标（= 1 完整框 + 2 个残坐标）时返回 `boxes
+- [ ] #66 `wevisone_vl_rknn/scripts/compare_bf16_w8a8.py:47` — `greedy_match` 以 `best=0.5` 作初始阈值，但循环里写的是 `if v > best`，意味着 IoU 恰好等于 0.5 的配对被丢弃；与阈值相邻的浮点结果
+- [ ] #67 `wevisone_vl_rknn/scripts/compare_bf16_w8a8_fp16.py:40` — `assert len(...) == 20` 用的是硬编码常量和 `assert`：一旦板端脚本某张图 bench 失败（`full_board.txt` 少行）或正则没匹配上，
+- [ ] #68 `wevisone_vl_rknn/scripts/compare_bf16_w8a8_fp16.py:19` — `parse_board` 的键取自 bf16 侧的 `k.split("_")[0]`（如 `"04"`），而板端 sed 前缀是完整文件名（如 `04_debug_xxx.jp
+- [ ] #69 `wevisone_vl_rknn/scripts/compare_bf16_w8a8_fp16.py:44` — `main()` 里 `w8[k]` / `fp[k]` 用下标直接取，任何一侧缺 key 就是裸 KeyError；末尾统计里的 `/20`、`{same_g}` 分母同样是硬编
+- [ ] #70 `wevisone_vl_rknn/scripts/compare_bf16_w8a8_fp16.py:21` — `metrics(txt)` 里 `nums = [int(x) for x in NUM.findall(txt)]` 不限制坐标范围，而 `compare_bf16_w8a8.
+- [ ] #71 `wevisone_vl_rknn/scripts/compare_cross_logits.py:20` — `os.listdir(a.board)` 在目录不存在时直接抛 `FileNotFoundError`，而本脚本的输入依赖 `run_cross_ab_loop.sh` 逐步 p
+- [ ] #72 `wevisone_vl_rknn/scripts/compare_cross_logits.py:22` — 文件名过滤仅用 `f.startswith("step")`，但 `dump_bf16_full_logits.py` 在 `--prefix w8a8seq_fp16` 等自定义
+- [ ] #73 `wevisone_vl_rknn/scripts/compare_cross_logits.py:17` — 脚本声明的默认对比对象是「板端 fp16 vs 主机 bf16」，但主机侧文件名固定拼为 `bf16_{stem}{suf}.f32`，而 `dump_bf16_full_logi
+- [ ] #74 `wevisone_vl_rknn/scripts/compare_cross_logits.py:32` — `assert b.shape == h.shape` 只能拦截长度不同，但不能拦截「同长度不同语义」：两个 dump 文件的词表大小不同（模型换代）时 shape 仍可能相等但内
+- [ ] #75 `wevisone_vl_rknn/scripts/compare_cross_logits.py:42` — `np.clip(lb, 1e-12, None)` 对板侧概率做下限，但未对 `lh` 做下限，`lh` 极小时 `np.log(lh/lb)` 仍会产生接近 -inf 的项；更
+- [ ] #76 `wevisone_vl_rknn/scripts/compare_cross_logits.py:11` — `rec["prot"]` 硬编码的协议 token id（包括 `152678: "<OBJ>"`）与 `rkllm_constrained_probe.py` 的 `DEF_I
+- [ ] #77 `wevisone_vl_rknn/scripts/compare_vision_sim.py:35` — 余弦分母未做零范数保护：任一侧输出全零（量化塔退化、dump 截断成空文件时很常见）就会得到 `nan`/`inf` 并直接打印成 `cosine: nan`，脚本仍以退出码 0 
+- [ ] #78 `wevisone_vl_rknn/scripts/deploy/find_board.py:21` — 本脚本把板端口令 `pi/pi` 以明文硬编码提交入库，并同时关闭 host-key 校验（`StrictHostKeyChecking=no` + `UserKnownHosts
+- [ ] #79 `wevisone_vl_rknn/scripts/deploy/find_board.py:27` — 与同批 `find_board.py` 一样，本脚本对整 /24 网段做主动探测（`seq 1 254` 并行 ping）后对每个存活 IP 发起 SSH 登录，并对所有响应打开 
+- [ ] #80 `wevisone_vl_rknn/scripts/deploy/find_board.py:8` — `shell=True` 里用 `{}` 直接拼接 `seq | xargs` 命令：本例 IP 前缀是常量，暂无注入风险；但 `timeout=120` 一超时会抛 `subpr
+- [ ] #81 `wevisone_vl_rknn/scripts/deploy/find_board.py:27` — `find_board.py` 的命中判定与预期不符：`probe()` 只用 `expect([r"[Pp]assword:", EOF, TIMEOUT])` 取了一次 `sp
+- [ ] #82 `wevisone_vl_rknn/scripts/deploy/run_constrained_probe_board.sh:25` — `cd "$(dirname "$0")/.."` 后直接用相对路径 `bash start_svc_board.sh`：本仓其他同类 runner（run_wevisone_sm
+- [ ] #83 `wevisone_vl_rknn/scripts/deploy/run_cross_ab_dump_board.sh:2` — 注释里的板盘假设与事实不符：全词表 f32 = 152680×4B ≈ 0.61MB/步（test.md 12-21 已正式勘误为「610MB/步」是笔误），根本不存在「板盘装不下
+- [ ] #84 `wevisone_vl_rknn/scripts/deploy/run_cross_ab_dump_board.sh:16` — `SKIP_SVC=1` 时脚本既不 pkill 也不重启线上服务，但结尾仍打印 `DONE rc=$RC`，与默认路径输出完全一致；调用方（run_cross_ab_loop.s
+- [ ] #85 `wevisone_vl_rknn/scripts/deploy/run_cross_ab_loop.sh:20` — `step00${S}` 把步数硬编码成 3 位零填充：一旦把 steps 传到 10 及以上，板端 probe 写的是 `step010.f32`（`step{n:03d}`），
+- [ ] #86 `wevisone_vl_rknn/scripts/deploy/run_logit_probe_board.sh:25` — 与 run_constrained_probe_board.sh 同型问题：`bash start_svc_board.sh` 依赖上一行 `cd /home/web_vllm_r
+- [ ] #87 `wevisone_vl_rknn/scripts/deploy/run_prompt_ab2_board.sh:8` — 异常退出时线上服务不会被拉起：脚本开头 `pkill -x web_vllm_rknn` 停服，但恢复动作只写在脚本末尾
+- [ ] #88 `wevisone_vl_rknn/scripts/deploy/run_prompt_ab2_board.sh:21` — `F` 未做空值/多值校验：若 `full_imgs/` 下没有 `${img}_debug_*.jpg`，`ls` 走 stderr（被丢弃）后 `F` 为空，`--image 
+- [ ] #89 `wevisone_vl_rknn/scripts/deploy/run_prompt_ab_board.sh:18` — 同上：`F` 未校验存在性，缺图时静默退化为合成图并在日志里留下看似正常的结果行
+- [ ] #90 `wevisone_vl_rknn/scripts/deploy/run_wevisone_ab_board.sh:37` — `echo "AB done rc=$?"` 取到的是 `bash $PWD/start_svc_board.sh` 的退出码，而不是 A/B 主循环的退出码；结合 `set -u
+- [ ] #91 `wevisone_vl_rknn/scripts/deploy/run_wevisone_ab_board.sh:19` — `run_one` 里的 `grep -E "末次输出|单帧生成"` 在 bench_models 失败时会命中 0 行：bench_models 的模型加载/`单帧生成` 统计只
+- [ ] #92 `wevisone_vl_rknn/scripts/deploy/run_wevisone_ab_board.sh:32` — 目录不存在或无 jpg 时，glob 会保留字面量 `/home/pi/wevisone_test/ab_imgs/*.jpg` 并被当作单个图片路径喂给 `--image`；be
+- [ ] #93 `wevisone_vl_rknn/scripts/deploy/run_wevisone_fp16_board.sh:9` — 脚本结尾 `flock -u 9 2>/dev/null || true` 假设本脚本持有 bench 锁，但全文从未 `exec 9>/tmp/bench_vlm_cpu.loc
+- [ ] #94 `wevisone_vl_rknn/scripts/deploy/run_wevisone_penalty_sweep.sh:15` — `img` 未校验：缺图时 `img` 为空串，`--image ""` 会使 bench_models 走 `collect_images("")` 用合成图跑满该 pen 档位
+- [ ] #95 `wevisone_vl_rknn/scripts/deploy/run_wevisone_smoke_board.sh:28` — `RC=$?` 取的是 `tee` 的退出码（恒 0），并非 `./bench_models` 的退出码；`bench_models` 崩溃或返回非零时这里仍报 `bench rc
+- [ ] #96 `wevisone_vl_rknn/scripts/deploy/run_wevisone_smoke_board.sh:25` — 抢锁失败的退出路径没有恢复线上服务：脚本开头已经 `pkill -x web_vllm_rknn` 把服务停掉，若此时 `flock -n 9` 失败（锁被别的 bench / 继
+- [ ] #97 `wevisone_vl_rknn/scripts/download_model.sh:10` — 跳过下载的判断只校验 `model.safetensors` 单个文件：若上一次 `hf download` 被中断（4.88 GB 大文件很容易断），`model.safeten
+- [ ] #98 `wevisone_vl_rknn/scripts/dump_bf16_full_logits.py:82` — 重复惩罚的实现与 HF `RepetitionPenaltyLogitsProcessor` 不一致：HF 先把本步 `input_ids` 包自 prompt）传入并对整行做缩放
+- [ ] #99 `wevisone_vl_rknn/scripts/dump_bf16_full_logits.py:95` — `json.dump(..., open(path, "w"))` 未使用 `with`：在写盘完成前抛异常则文件处于半写状态，且依赖 GC 才刷盘（meta 里记录的是本次 du
+- [ ] #100 `wevisone_vl_rknn/scripts/export_rkllm.sh:32` — 导出产物目录 `artifacts/` 在脚本里从未创建，直接 `mv` 会失败：
+- [ ] #101 `wevisone_vl_rknn/scripts/export_rkllm.sh:30` — 产物落盘目录未创建：`artifacts/` 被 `.gitignore:129` 忽略，仓库里不会存在该目录，首次跑本脚本时 `mv` 会报 `No such file or d
+- [ ] #102 `wevisone_vl_rknn/scripts/export_rkllm_fp16.sh:33` — 同上：`mv "$OUT" "$HERE/artifacts/..."` 前的 `artifacts/` 目录无人创建（本脚本只 `mkdir -p "$WORK"` 和 `mkd
+- [ ] #103 `wevisone_vl_rknn/scripts/export_rkllm_fp16.sh:31` — 同上：`$HERE/artifacts/` 不存在时 `mv` 直接失败（脚本第 13 行只 mkdir 了工作目录下的 `rkllm`，没有 mkdir 目标目录）
+- [ ] #104 `wevisone_vl_rknn/scripts/export_vision.sh:32` — 产物名与仓库内所有下游消费方不一致，会把链路上游的改名保护逻辑变成静默覆盖
+- [ ] #105 `wevisone_vl_rknn/scripts/export_vision.sh:32` — 同样缺少 `mkdir -p "$HERE/artifacts"`（本脚本只保证 `$DEMO` 下的 `onnx/`、`rknn/` 存在）；另这里 `OUT=$(ls -t r
+- [ ] #106 `wevisone_vl_rknn/scripts/export_vision.sh:32` — `ls -t rknn/*.rknn | head -1` 两个隐患：① 在 `set -e` + `pipefail` 下，若 `rknn/` 目录为空或不存在，`ls` 失败会
+- [ ] #107 `wevisone_vl_rknn/scripts/fp16_logits_prefix.py:34` — `--wonly` 模式的语义与实现不一致：先以 `dtype=torch.float16` 加载，再 `model.to(torch.bfloat16)` 会把权重做 fp16→
+- [ ] #108 `wevisone_vl_rknn/scripts/fp16_logits_prefix.py:41` — 同一目录下的同类脚本参数命名不一致：`bf16_logits_prefix.py` 用 `--nods`（store_true）表达「deepstack 置零」，本脚本却固定不带该
+- [ ] #109 `wevisone_vl_rknn/scripts/infer_host_bf16.py:57` — `main` 里 `del inputs, gen` 之后紧接 `torch.cuda.empty_cache()`，但 `out[key]` 已落盘，问题不在这里；真正的隐患是本
+- [ ] #110 `wevisone_vl_rknn/scripts/infer_host_bf16.py:57` — `key = os.path.basename(f)[:8]` 与 `inject_npu_embed_bf16.py` 的 `[:2]` 不一致：前者得到 `04_debug_x
+- [ ] #111 `wevisone_vl_rknn/scripts/infer_host_bf16.py:81` — `compare_bf16_w8a8.py` / `compare_bf16_w8a8_fp16.py` 默认读 `/tmp/wevisone_ab/host_full_nativ
+- [ ] #112 `wevisone_vl_rknn/scripts/infer_host_bf16.py:25` — `smart_resize` 重写了 Qwen 官方逻辑，但两处取整与参考实现不一致：官方用 `round(h/factor)`（四舍六聚五、且 Python `round` 是 
+- [ ] #113 `wevisone_vl_rknn/scripts/infer_host_bf16.py:70` — `inputs = proc(...).to(model.device, torch.bfloat16)` 会把整个 BatchFeature 转 bf16，其中包括 `input
+- [ ] #114 `wevisone_vl_rknn/scripts/inject_npu_embed_bf16.py:47` — 本脚本用 `open(..., allow_pickle=True)` 读取从板端 scp 回来的 `.npy`
+- [ ] #115 `wevisone_vl_rknn/scripts/inject_npu_embed_bf16.py:30` — `orig(...)` 先用真实 `pixel_values` 跑一遍完整视觉塔，只为拿到 `deepstack` 的形状/设备，然后返回值就被直接丢弃——在 448×448/2B
+- [ ] #116 `wevisone_vl_rknn/scripts/inject_npu_embed_bf16.py:50` — `state["emb"]` 只包含 `main` + `ds`，但 `patched` 里的 `deepstack` 分支依赖 `orig` 返回的 `deepstack` 数量
+- [ ] #117 `wevisone_vl_rknn/scripts/inject_npu_embed_bf16.py:47` — `arr = np.load(ep, allow_pickle=True)` 后 `arr[0].reshape(196, 2048)` 直接交给 `torch.from_nump
+- [ ] #118 `wevisone_vl_rknn/scripts/inject_npu_embed_bf16.py:66` — 输出路径 `/tmp/wevisone_ab/host_inject_npu.json` 硬编码且未 `os.makedirs`：同目录其他注入脚本（`inject_npu_emb
+- [ ] #119 `wevisone_vl_rknn/scripts/inject_npu_embed_nods.py:48` — `arr = np.load(ep, allow_pickle=True)` 后直接 `arr[0].reshape(196, 2048)`，未校验首元素形状：若 npy 是空对象
+- [ ] #120 `wevisone_vl_rknn/scripts/make_compat_dir.sh:10` — 短路 + `set -e` 的隐患：`[ -e "$C/config.json" ] && { ...; exit 0; }` 作为独立语句，在 `$C/config.json` 
+- [ ] #121 `wevisone_vl_rknn/scripts/make_compat_dir.sh:15` — 本脚本把 `make_compat_dir.sh` 产出的软链目录当成普通目录递归处理，会造成两套隐患：
+- [ ] #122 `wevisone_vl_rknn/scripts/make_probe_emb.py:12` — 脚本在模块顶层直接干活（`os.makedirs` + 遍历转换），并且对输入 npy 只用 `assert len(arr) == 4` 做校验，带来两个问题：
+- [ ] #123 `wevisone_vl_rknn/scripts/prec_ab.py:111` — 逐张图的分析结果（top8/watch 序列）只累在内存 `out` 中，脚本要跑 6 张图 × 2 精度× 128 token 贪心解码，中途任何异常（0OM、下一张图/ emb
+- [ ] #124 `wevisone_vl_rknn/scripts/prec_ab.py:37` — `build_patched` 在每张图的循环里被重复调用，而第二次起 `orig = m.model.get_image_features` 拿到的已经是上一轮返回的 `patc
+- [ ] #125 `wevisone_vl_rknn/scripts/prec_ab.py:62` — `next(f for f in os.listdir(IMGDIR) if f.startswith(key))` 在找不到匹配文件时会抛裸 `StopIteration`（Py
+- [ ] #126 `wevisone_vl_rknn/scripts/prepare_quant_data.sh:37` — `cd "$HERE"` 的返回值未被检查：`$HERE` 由脚本第 8 行 `$(cd ... && pwd)` 求得，正常必存在，这里问题不大；但真正需要加固的是紧随其后的 `
+- [ ] #127 `wevisone_vl_rknn/scripts/prepare_quant_data.sh:15` — `curl -sL --retry 3` 静默失败：curl 在 HTTP 404 时仍返回 0（未加 `-f`），此时 `-o` 会把 GitHub 的 404 HTML 页面写
+- [ ] #128 `wevisone_vl_rknn/scripts/prepare_quant_data.sh:32` — `prepare_quant_data.sh` 里步骤 2 的写入路径与步骤 1/3 不一致，会对错工作目录：
+- [ ] #129 `wevisone_vl_rknn/scripts/rkllm_constrained_probe.py:346` — `drive()` 的续推循环没有对 `chosen` 做空值兜底
+- [ ] #130 `wevisone_vl_rknn/scripts/rkllm_constrained_probe.py:263` — `state != 0` 就一律当成「收尾回调」并 return 2，但 `rkllm.h` 的 `LLMCallState` 中 1=`RKLLM_RUN_WAITING`（等待
+- [ ] #131 `wevisone_vl_rknn/scripts/rkllm_constrained_probe.py:326` — `id2text` 只登记了协议 token、逗号(11) 和空格(220)，但被 mask 判定为「合法」而可能被选为 `chosen` 的 token 远不止这些（协议里 `<
+- [ ] #132 `wevisone_vl_rknn/scripts/rkllm_constrained_probe.py:389` — `param.max_new_tokens = 64` 与 `--max-new`（默认 48，board runner 可传更大值）是两套互不相干的值：init 里写死 64，d
+- [ ] #133 `wevisone_vl_rknn/scripts/rkllm_constrained_probe.py:419` — `init_model(a.model)` 在 `Runner(...)` 之后才被调用，而 `Runner.__init__` 里已经 `open(...steps.jsonl,
+- [ ] #134 `wevisone_vl_rknn/scripts/rkllm_constrained_probe.py:289` — `return 1` 冻结分支与「非法步干预」分支共用同一条 `pause_now` 路径：abort 时 `self.pending` 仍是上一次干预遗留的 token（或 No
+- [ ] #135 `wevisone_vl_rknn/scripts/rkllm_logit_probe.py:287` — `assert len(emb) == ...` 用作外部输入（`--emb` 文件）的运行时校验：在 `python -O` 下会被整条剥离，尺寸不符的 embedding 会被
+- [ ] #136 `wevisone_vl_rknn/scripts/rkllm_logit_probe.py:291` — `run_mode` 返回非 0（`rkllm_init` 失败）时直接 `return ret`，外层循环不中断也不累积退出码，main 最后无条件打印 `PROBE DONE`
+- [ ] #137 `wevisone_vl_rknn/scripts/rkllm_logit_probe.py:200` — `cbs` 是 `run_mode` 的局部变量，而 `rkllm_run` 的调用方持有的回调对象只在整个函数期间被引用
+- [ ] #138 `wevisone_vl_rknn/scripts/yolo_crosscheck.py:38` — `glob.glob(f"{p}_*.jpg")[0]` 在匹配不到文件时抛 `IndexError` 直接中断整个脚本，而后续 19 张图本可继续对账；`cv2.imread` 
+- [ ] #139 `wevisone_vl_rknn/scripts/yolo_crosscheck.py:48` — 输出目录 `/tmp/wevisone_ab_boxed/` 从未创建：`cv2.imwrite` 在目录不存在时只打一条 OpenCV 告警并静默返回 False（不抛异常），脚
+- [ ] #140 `wevisone_vl_rknn/scripts/yolo_crosscheck.py:12` — `os.chdir(os.path.dirname(os.path.abspath(__file__)))` 把工作目录切到 `scripts/`，随后 `glob.glob(f"
+- [ ] #141 `wevisone_vl_rknn/scripts/yolo_crosscheck.py:26` — `yolo_persons` 里 `sc = out[4]` 把「第 5 行是物体置信度」写死（YOLOv8 的 [84, 8400]：4 box + 80 cls）
+- [ ] #142 `wevisone_vl_rknn/scripts/yolo_crosscheck.py:38` — `os.chdir` 之后用 `glob.glob(f"{p}_*.jpg")[0]` 隐式假设「每张图只有一个匹配」：若同一 hash 前缀存在多张图（重跑/多帧），会随机取到非
+
+## 提示（69）
+
+- [ ] #143 `.gitignore:130` — `/wevisone_vl_rknn/onnx/` 是一条死规则：本目录的 ONNX 产物并不落在 `wevisone_vl_rknn/onnx/`
+- [ ] #144 `.gitignore:132` — 与已确认的 `rr_ab_*` 漏 txt 同一个坑，这里是 attr 侧漏掉了非 json 产物：
+- [ ] #145 `.gitignore:128` — 本次在 vit_align 里加了一整套属性短 query 链路（`configs/attr_lexicon.yaml`、`data/attr_query.py`、`tools/m
+- [ ] #146 `.gitignore:125` — 本次在 `.gitignore` 里给 `wevisone_vl_rknn` 开了一整套目录级忽略（models/artifacts/onnx/data），但新目录本身没有任何 R
+- [ ] #147 `.gitignore:128` — 本次三条 wevisone 目录规则都用了绝对路径形式（前导 `/`，仅匹配 `wevisone_vl_rknn/xxx/` 本身），而仓库已有的 `third_party/`、`
+- [ ] #148 `structbert_npu/rkllm/cmp_rr_ab.py:26` — 分位数索引未做上界保护：`int(n*0.9)` / `int(n*0.99)` 在 n=10 / n=100 时等于 n，`ad[n]` 直接 IndexError
+- [ ] #149 `structbert_npu/rkllm/gen_rr_ab.py:124` — 两处小问题：
+- [ ] #150 `structbert_npu/rkllm/gen_rr_ab.py:123` — `torch.nn.functional` 导入为 `F` 但从未使用（第 140 行用的是 `torch.softmax`），可删除这行死导入
+- [ ] #151 `structbert_npu/rkllm/gen_rr_ab.py:52` — 仅检查 `if pos`（即列表非空），但未校验 `pos[0]` 本身是否为非空字符串
+- [ ] #152 `vit_align/configs/attr_lexicon.yaml:7` — 模块 docstring 声明「canon 子句用『、』连接」，但 `render()` 实际用「，」连接；同一文件的顿号细切规则 `SPAN_SPLIT2` 正是按「、」切分长句
+- [ ] #153 `vit_align/configs/attr_lexicon.yaml:23` — `UpperStride` 应为 `UpperStripe`（与下装侧 `LowerStripe` 对齐）—— 若上游 json 列名本就是 `UpperStride`（很可能是上
+- [ ] #154 `vit_align/configs/attr_lexicon.yaml:32` — `Skirt&Dress` 这个 key 未加引号
+- [ ] #155 `vit_align/configs/mars_zh_attr.yaml:43` — 注释里的换算不成立：基线是 6.35M pairs×300ep ≈ 1.905B pair-epochs，本版按注释的 13.5M×150ep = 2.025B，两者相差约 6%，
+- [ ] #156 `vit_align/configs/mars_zh_attr.yaml:43` — 注释中的换算与实际不符：基线 6.35M pairs × 300ep ≈ 1.905e9 pair-epoch，本版按注释的 13.5M × 150ep = 2.025e9，并不严
+- [ ] #157 `vit_align/data/attr_query.py:40` — `str(e.get(k, "-1")) == "1"` 这种「字符串化后比字面量」的写法把属性列类型隐式限定为 int 1 或 str "1"：若上游 json 里出现 `Tru
+- [ ] #158 `vit_align/data/dataset.py:63` — `import numpy as np` 放在被 `PairDataset.__init__` 每次调用的小函数里，且 `__init__` 的 docstring 被写成了描述参
+- [ ] #159 `vit_align/data/dataset.py:63` — `numpy` 在函数内才 import，而模块已有的 `torch`/`os`/`sys` 都在顶部；`dataset.py` 属于被 train/tools 多处导入的热路径模
+- [ ] #160 `vit_align/data/dataset.py:60` — `batch()` 新增的 `.float()` 是个阱隘：当 `img_matrix` 本来就是 fp32（`train.py` 的 eval 侧、以及 `stack_cache
+- [ ] #161 `vit_align/eval.py:25` — `eval_attr` 逐块 `read_chunk(p)` 后直接 `torch.cat(feats)`（默认 fp32），全部堆积在 CPU 然后 `.to(device)`
+- [ ] #162 `vit_align/scripts/train_mars_zh.sh:20` — 两个问题：1) `$TXTG` 未加引号且直接交给 shell 做 glob 展开，若 yaml 里的 `txt_cache` 含空格或将来改成逗号分隔的多模式会意外分词；2) `
+- [ ] #163 `vit_align/scripts/train_mars_zh.sh:31` — 短 query 缓存探测的 glob 与本文件前面“防 shell 展开”的写法不一致：上面三条（第 28-30 行）都把通配符加了引号（`"$(ls cache/mtest_t_
+- [ ] #164 `vit_align/scripts/train_mars_zh.sh:30` — 本次把 `vit_align` 的 attr 链路开关注释写进了 `mars_zh_attr.yaml`（第 41 行“extract_mars_zh.sh attr 模式”），但
+- [ ] #165 `vit_align/tools/extract_attr_query.py:62` — 这里用 `random.Random(seed * 1000 + fi * 107 + i)` 造子种子，但 `i`（条目序）无上界：test 四个 split 拼接后累计条目数约
+- [ ] #166 `vit_align/tools/make_attr_json.py:77` — `e2 = dict(e)` 浅拷贝后立刻 `e2["captions"] = caps`，而 `caps` 在 `entry_captions(e)` 返回内联列表时就是源条目的
+- [ ] #167 `vit_align/train.py:80` — `live_encode` 内部只读 `text_cfg["model_path"]` / `max_length`，`device` 用的是默认值 `"cuda"`（见 core
+- [ ] #168 `vit_align/train.py:127` — `logf` 用裸 `open` 打开且从未 `close`，训练中途抛异常（如 OOM、shape 校验失败）时尾部 log 行只能靠 flush 兜住
+- [ ] #169 `vit_align/train.py:80` — 注释里的「与历史 fp32 逐位等价」在 `live: true` 分支上不成立：`live_encode` 返回的是 BGE 现场推理的 fp32 张量（core/text.py
+- [ ] #170 `vit_align/train.py:60` — `base or json_dir` 用真值判断选目录：`train_json_dir` 被显式配成空串时 `abspath("")` 返回 `""`（`os.path.isabs
+- [ ] #171 `vit_align/train.py:60` — 配置里同时存在 `json_dir_attr`（make_attr_json.py 的输出目录）和 `train_json_dir`（train.py 新读的输入目录），两个键必须
+- [ ] #172 `wevisone_vl_rknn/scripts/analyze_constrained_spike.py:11` — `EOS = 151645` 定义后从未被引用（序列重建与统计里都没用到），属于死变量；要么在统计里真正用它判定「输出是否被 EOS 正常收尾」，要么删掉，避免误导读者以为已统计收
+- [ ] #173 `wevisone_vl_rknn/scripts/analyze_constrained_spike.py:17` — `for l in open(sp)` 直接打开外部 jsonl 且未用 `with`：文件句柄依赖 GC 回收，且若中途中断（Ctrl-C）已写入的日志内容可能不落盘——本脚本正
+- [ ] #174 `wevisone_vl_rknn/scripts/analyze_constrained_spike.py:56` — `dirs` 默认值 `constraint_out/04` 是板端路径（`run_constrained_probe_board.sh` 里 `OUT=$T/constraint
+- [ ] #175 `wevisone_vl_rknn/scripts/bf16_logits_prefix.py:23` — `--prefix` 声明为必填，但本脚本真正需要的是 `data/npu_emb/<key>.npy`；在 embedding 文件缺失时先报错更合理
+- [ ] #176 `wevisone_vl_rknn/scripts/board_vision_npu.py:50` — `h, w, c` 三个变量赋值后从未被使用（既没有和模型 input dims 比对，也没参与 size 计算）
+- [ ] #177 `wevisone_vl_rknn/scripts/board_vision_npu.py:54` — `rknn_init` 成功之后，后续任一 `assert` 失败（inputs_set / run / outputs_get）都会直接抛异常退出，`rknn_outputs_r
+- [ ] #178 `wevisone_vl_rknn/scripts/check_vocab.sh:11` — 脚本把整张模型目录的文件名硬写死（`config.json`、`tokenizer.json`），且 `tok["model"]["vocab"]`、`cfg["text_conf
+- [ ] #179 `wevisone_vl_rknn/scripts/check_vocab.sh:24` — 这里用 `assert` 做外部仓库形态校验，与核验目的不匹配：一是 `python -O` 下会被剔除（本仓其他脚本也有同样写法，但这里是入口核验，影响更大）；二是 `and` 
+- [ ] #180 `wevisone_vl_rknn/scripts/compare_bf16_w8a8.py:46` — `greedy_match` 的初始阈值写成 `best, bj = 0.5, None`，把 IoU 阈值 0.5 与「尚未找到候选」两个语义塞进同一个变量：如果后续想调整阈值，
+- [ ] #181 `wevisone_vl_rknn/scripts/compare_bf16_w8a8.py:56` — 多处 `open(...)` 未用 `with`：`open(bf16_path)`、`open(board_path)`（循环边读边在异常中泄漏句柄）
+- [ ] #182 `wevisone_vl_rknn/scripts/compare_bf16_w8a8_fp16.py:36` — `parse_board(f"{base}/full_board.txt")` / `fp16_board.txt` 用 `sys.argv[1]` 作为 `base`，但同目录的
+- [ ] #183 `wevisone_vl_rknn/scripts/compare_bf16_w8a8_fp16.py:76` — `cmp_n = len(a)` 赋值后从未被读取（死变量），末尾统计也没把坐标个数输出；如果想展示参与比较的坐标量，请把它加进 `print`，否则删掉
+- [ ] #184 `wevisone_vl_rknn/scripts/compare_bf16_w8a8_fp16.py:37` — `parse_bf16` 默认读 `/tmp/wevisone_ab/host_full_native.json`（硬编码，不接受命令行参数），而 `base` 参数只作用于板端文
+- [ ] #185 `wevisone_vl_rknn/scripts/compare_cross_logits.py:42` — 文档字符串写的是 `KL(bf16||board)`，代码实际算的是 `KL(h||b)`（h=主机 bf16，b=板端），而第 3 行注释与下方变量命名把 board 放在前面，
+- [ ] #186 `wevisone_vl_rknn/scripts/compare_cross_logits.py:35` — `set(np.argpartition(...)[-32:])` 得到的集合元素是 `np.int64`，与下方 `len(tb & th)` 配合没问题；但 `argparti
+- [ ] #187 `wevisone_vl_rknn/scripts/compare_vision_sim.py:11` — `DEMO` 是他人机器上的绝对路径（`/data/yuesang/...`），脚本既没有 `os.path.exists` 前置校验，也没提供 env 覆盖；换机器/换用户后 `
+- [ ] #188 `wevisone_vl_rknn/scripts/deploy/find_board.py:15` — `pi/pi` 口令以明文写在建库脚本里，并且向 254 个 IP 批量发起登录尝试：一旦这个仓库外传/入镜像，部署口令直接泄露（与 ssh_pi.py/scp_pi.py 属同一
+- [ ] #189 `wevisone_vl_rknn/scripts/deploy/find_board.py:29` — 命中判定只看字符串包含 `aarch64`，而 `probe()` 失败时 `sp.before` 会把 `Permission denied` 整行（含 stderr）一并返回；
+- [ ] #190 `wevisone_vl_rknn/scripts/deploy/run_fix_probe_board.sh:47` — `ls -la "$OUT"/*.f32 2>/dev/null || true` 不区分“确实 dump 出文件”与“dump 未生成”，加上前面 `probe rc=$RC` 
+- [ ] #191 `wevisone_vl_rknn/scripts/deploy/run_logit_probe_board.sh:25` — 本脚本不像同目录 `run_wevisone_smoke_board.sh` 那样 `exec 9>/tmp/bench_vlm_cpu.lock; flock -n 9`，却在末
+- [ ] #192 `wevisone_vl_rknn/scripts/deploy/run_wevisone_full_board.sh:10` — `wc -l < "$L"` 的分母写死 `/20`，但循环实际遍历 `/home/pi/wevisone_test/full_imgs/*.jpg`；目录被 glob 原样保留（
+- [ ] #193 `wevisone_vl_rknn/scripts/download_model.sh:8` — 硬编码个人机器的 conda 绝对路径 `/home/yuesang/miniconda3/envs/llama/bin/hf`，换机器/换用户即 127（且 `set -e` 下
+- [ ] #194 `wevisone_vl_rknn/scripts/dump_bf16_full_logits.py:68` — `n0 = inputs.input_ids.shape[1]` 取到后只写进了 meta，后面循环里真正使用的是 `ids.shape[1]`；`n0` 本身 isn't 参与任
+- [ ] #195 `wevisone_vl_rknn/scripts/infer_host_bf16.py:9` — `import ... re, sys` 中的 `re`、`sys` 以及顶层 `import numpy as np` 在本文件中均未被使用（坐标解析在对比脚本里完成），属于死导
+- [ ] #196 `wevisone_vl_rknn/scripts/inject_npu_embed_bf16.py:52` — `img = Image.open(f)...` 未用 `with`，`PIL.Image.open` 是 lazy 的，循环里逐张打开 20 张图（加上 `sorted(glob
+- [ ] #197 `wevisone_vl_rknn/scripts/inject_npu_embed_nods.py:18` — 作为消融对照，本脚本与 `inject_npu_embed_bf16.py` 的唯一变量应当只是「deepstack 是否置零」，但实际还漂移了两个变量：1) 输出路径从 `/tm
+- [ ] #198 `wevisone_vl_rknn/scripts/make_probe_emb.py:22` — 确认无问题：`arr[0]` 已显式转为 float32 后再 reshape，能兼容 board_vision_npu.py 落盘的 object 数组
+- [ ] #199 `wevisone_vl_rknn/scripts/make_probe_emb.py:22` — 这里逐元素 `np.asarray(a, dtype=np.float32)` 在 object dtype 数组上是逐 Python 对象转换，能止行；但同一仓库里 `injec
+- [ ] #200 `wevisone_vl_rknn/scripts/prec_ab.py:120` — 文件句柄未用 `with` 管理，`json.dump` 写入中途抛异常时 fd 泄露，且 bigram 缓冲可能未刷完
+- [ ] #201 `wevisone_vl_rknn/scripts/prec_ab.py:89` — 当两张序列长度不等且较短侧为空时，`n = 0` 会使 `cos.min()` / `cos.mean()` 作用在空张量上，得到 `nan`（`float(nan)` 后 `ro
+- [ ] #202 `wevisone_vl_rknn/scripts/prec_ab.py:109` — 硬编码的协议 token id（152670/152672/... 与仓库其他脚本一致，但 `11` 为逗号）依赖具体 tokenizer
+- [ ] #203 `wevisone_vl_rknn/scripts/prec_ab.py:79` — `rec` 里保留了 `"ids"`（新 pad token 的 id 序列），但没有任何地方做 `skip_special_tokens=False` 的解码：`"text"` 
+- [ ] #204 `wevisone_vl_rknn/scripts/prepare_quant_data.sh:14` — 第 10 行注释「小文件直连 GitHub 即可」：`raw.githubusercontent.com` 在国内主机上常常需要走镜像（本仓库其他脚本已统一 `export HF_
+- [ ] #205 `wevisone_vl_rknn/scripts/rkllm_logit_probe.py:241` — `infer = ctypes.c_void_p * 0` 紧接着 `del infer`，是一处永远不会产生作用的死代码（夹在真实入参组装之间，反而让人怀疑漏掉了什么占位逻辑）
+- [ ] #206 `wevisone_vl_rknn/scripts/rkllm_logit_probe.py:154` — `if r.logits.num_tokens >= 1:` 与外层 `if want_logits and r.logits.num_tokens > 0 ...` 条件完全重合
+- [ ] #207 `wevisone_vl_rknn/scripts/rkllm_logit_probe.py:165` — `--dump-steps` 的产物命名是 `step{NNN}.f32`，而 `run_cross_ab_loop.sh` 会按 `step00{S}.f32`（S=0..4）p
+- [ ] #208 `wevisone_vl_rknn/scripts/rkllm_logit_probe.py:183` — 第 13 行 `open(..., "w").close()`、第 165/171 行 `open(...)` 与第 287 行 `emb = open(a.emb, "rb").
+- [ ] #209 `wevisone_vl_rknn/scripts/rkllm_logit_probe.py:129` — 模块级 `TOPK = 32` 注释写「全量 logits ~610MB/步不可承受」，`--dump-steps` 的 help 同样写「每步 ~610MB」
+- [ ] #210 `wevisone_vl_rknn/scripts/rkllm_logit_probe.py:31` — PROMPT_TEXT、N_TOK/N_OUT/EMB 以及 `max_context_len=4096`、`repeat_penalty=1.2`、448×448 全部硬编码，`
+- [ ] #211 `wevisone_vl_rknn/scripts/yolo_crosscheck.py:13` — `sess = ort.InferenceSession(...)` 的模型路径是写死的个人机绝对路径（`/data/yuesang/LLM/FG-CLIP/models/onnx

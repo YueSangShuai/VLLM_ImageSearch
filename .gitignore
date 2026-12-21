@@ -130,4 +130,6 @@ web_vllm_rknn/scripts/eval/w8a8_ab/images/
 /wevisone_vl_rknn/onnx/
 /wevisone_vl_rknn/data/
 /vit_align/data/json_mars_zh_attr/
+# txt/json 产物同属隐私（rr_ab_* 通配已含 .txt，勿放宽成单后缀规则）；需留档的汇总在此显式加白
 /structbert_npu/rkllm/rr_ab_*
+!/structbert_npu/rkllm/rr_ab_summary*.md
