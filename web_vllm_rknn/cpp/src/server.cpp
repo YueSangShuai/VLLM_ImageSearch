@@ -884,8 +884,12 @@ void Server::setup_routes() {
         int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                          std::chrono::steady_clock::now() - t0).count();
         json results = json::array();
+        // url 带 URL_PREFIX：applyPrefix 只改写页面 HTML、不动 JSON，前端
+        // img.src=item.url 直吃此值。裸 /data/ 在直连板上能加载（服务端前缀
+        // 可选），但反代理只映射 /x-search/ 前缀 → 代理侧图全 404 空白。
+        // 带上前缀两种访问都正常（服务端剥前缀后照常路由）。
         for (auto &[file, score] : hits)
-            results.push_back({{"file", file}, {"url", "/data/" + file},
+            results.push_back({{"file", file}, {"url", cfg_.url_prefix + "/data/" + file},
                                {"score", score}});
         res_json(res, {{"success", true}, {"text", text}, {"results", results},
                        {"min_score", min_score}, {"elapsed_ms", ms},
