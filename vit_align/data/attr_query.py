@@ -153,11 +153,12 @@ def span_queries(cap, rng, k=2):
 def downsample_by_attrs(entries, cap_per_combo=100):
     """MARS 等高歧义库：同属性组合最多保留 cap 条，防止同串异 id 冲突噪声淹没 loss。
     -> 允许生成的条目下标集合（set）；不可生成（正属性<2）的条目自然不在其中。"""
+    # 准入口径必须与 variant_queries 的 pos_attrs 一致（词表内、非性别/年龄），
+    # 否则词表外正属性会让不可生成的条目挤占 cap_per_combo 配额。
     seen, keep = {}, set()
+    lex = load_lexicon()
     for i, e in enumerate(entries):
-        if sum(1 for k in e
-               if k not in NON_ATTR_KEYS and k != "hair_length"
-               and str(e.get(k, "-1")) == "1") < 2:
+        if len(pos_attrs(e, lex)) < 2:
             continue
         key = attr_combo_key(e)
         c = seen.get(key, 0)

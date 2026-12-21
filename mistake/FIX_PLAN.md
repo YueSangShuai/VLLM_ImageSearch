@@ -11,7 +11,7 @@
 
 - [x] #1 `.gitignore:133` — [安全/隐私 critical] `rr_ab_*` 规则漏掉了 txt 产物，隐私数据有入库风险 ｜ commit 775ce6c ｜ 核实：check-ignore 证明 txt 已被通配覆盖（评审误判），仍按建议补 `!rr_ab_summary*.md` 白名单+注释
 - [x] #2 `vit_align/common.py:75` — `stack_cache` 的 dtype 参数达不到注释宣称的省内存效果：`read_chunk` 内部无条件执行 `d["feats"] = d["feats"].float( ｜ commit 2067a1f ｜ dtype 下推到 read_chunk
-- [ ] #3 `vit_align/data/attr_query.py:156` — 这里判断「正属性≥2」时遍历的是条目的全部列（仅排除 `NON_ATTR_KEYS` 与 `hair_length`），而后续能否生成 query 用的是 `pos_attrs()
+- [x] #3 `vit_align/data/attr_query.py:156` — 这里判断「正属性≥2」时遍历的是条目的全部列（仅排除 `NON_ATTR_KEYS` 与 `hair_length`），而后续能否生成 query 用的是 `pos_attrs() ｜ commit 56bce47 ｜ 准入统一为 pos_attrs 口径
 - [ ] #4 `vit_align/data/dataset.py:19` — `entry_captions` 是 `build_index` 抽取出来的共用函数，但 `make_attr_json.py` 在源 json 已带 `captions`/`te
 - [ ] #5 `wevisone_vl_rknn/export_onnx.py,wevisone_vl_rknn/scripts/download_model.sh,wevisone_vl_rknn/scripts/export_rkllm.sh,wevisone_vl_rknn/scripts/export_rkllm_fp16.sh,wevisone_vl_rknn/scripts/export_vision.sh,wevisone_vl_rknn/scripts/make_compat_dir.sh,wevisone_vl_rknn/scripts/prepare_quant_data.sh,wevisone_vl_rknn/scripts/rkllm.h,wevisone_vl_rknn/scripts/rkllm_logit_probe.py,wevisone_vl_rknn/scripts/yolo_crosscheck.py:0` — `mkdir -p "$WORK" && cd "$WORK"` 同样存在 `[ -e ] && ...` 之外的第二条短路语句问题：若 `cd` 失败则 `cp -r "$HER
 - [ ] #6 `wevisone_vl_rknn/scripts/analyze_constrained_spike.py:8` — 协议 token id 仍是硬编码字面值，而本脚本的定位就是消费 `dump_protocol_ids.py` 产出的 `protocol_ids.json`（`rkllm_con
