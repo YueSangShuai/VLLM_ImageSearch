@@ -13,7 +13,10 @@ DEMO="$HERE/../web_vllm_rknn/rknn-llm/examples/multimodal_model_demo"
 export PYTHONNOUSERSITE=1
 
 WORK=/tmp/wevisone_rkllm_work
-mkdir -p "$WORK/data" && cd "$WORK"
+mkdir -p "$WORK/data"
+cd "$WORK"
+# 后续 cp 的目标是相对路径，落错目录会产出错位校准集却毫无提示——断言确认已切入
+[ "$(pwd)" = "$WORK" ] || { echo "cd $WORK 失败 (实际 $(pwd))" >&2; exit 1; }
 
 # 校准集 = json 索引 + pickle 样本目录，缺一报 No such file or directory: .../sample_0
 cp -r "$HERE/data/llm_inputs" data/llm_inputs

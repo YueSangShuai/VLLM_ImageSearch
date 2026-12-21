@@ -13,7 +13,7 @@
 - [x] #2 `vit_align/common.py:75` — `stack_cache` 的 dtype 参数达不到注释宣称的省内存效果：`read_chunk` 内部无条件执行 `d["feats"] = d["feats"].float( ｜ commit 2067a1f ｜ dtype 下推到 read_chunk
 - [x] #3 `vit_align/data/attr_query.py:156` — 这里判断「正属性≥2」时遍历的是条目的全部列（仅排除 `NON_ATTR_KEYS` 与 `hair_length`），而后续能否生成 query 用的是 `pos_attrs() ｜ commit 56bce47 ｜ 准入统一为 pos_attrs 口径
 - [x] #4 `vit_align/data/dataset.py:19` — `entry_captions` 空描述文件产出 `[""]`，经 make_attr_json 内联后展开成 image↔空串 InfoNCE pair 静默污染训练 ｜ commit fb651e5 ｜ text_path 空与全空白 captions 均 raise SystemExit
-- [ ] #5 `wevisone_vl_rknn/export_onnx.py,wevisone_vl_rknn/scripts/download_model.sh,wevisone_vl_rknn/scripts/export_rkllm.sh,wevisone_vl_rknn/scripts/export_rkllm_fp16.sh,wevisone_vl_rknn/scripts/export_vision.sh,wevisone_vl_rknn/scripts/make_compat_dir.sh,wevisone_vl_rknn/scripts/prepare_quant_data.sh,wevisone_vl_rknn/scripts/rkllm.h,wevisone_vl_rknn/scripts/rkllm_logit_probe.py,wevisone_vl_rknn/scripts/yolo_crosscheck.py:0` — `mkdir -p "$WORK" && cd "$WORK"` 同样存在 `[ -e ] && ...` 之外的第二条短路语句问题：若 `cd` 失败则 `cp -r "$HER
+- [x] #5 `wevisone_vl_rknn/scripts/export_rkllm.sh:16,export_rkllm_fp16.sh:12` — `mkdir -p "$WORK" && cd "$WORK"` 若 cd 失败则校准集 cp 落错目录 ｜ commit 246a53b ｜ 核实：两脚本均有 set -e，评审「仍返回 0 继续跑」不实；仍按建议拆行+pwd 断言。评审点名的其余 8 个文件不含该语句，其问题由 #17/#120/#126 等覆盖
 - [ ] #6 `wevisone_vl_rknn/scripts/analyze_constrained_spike.py:8` — 协议 token id 仍是硬编码字面值，而本脚本的定位就是消费 `dump_protocol_ids.py` 产出的 `protocol_ids.json`（`rkllm_con
 - [ ] #7 `wevisone_vl_rknn/scripts/analyze_constrained_spike.py:32` — `seq` 重建逻辑把 `injected` 逐个分配给 `r.get("overridden")` 为真的 step，但 `rkllm_constrained_probe.py`
 - [ ] #8 `wevisone_vl_rknn/scripts/board_pull_npu_emb.sh:25` — `timeout 40` 包在主机侧 `ssh_pi.py` 外层、而内层 `ssh_pi.py` 自身默认/传入超时是 30s（`ssh_pi.py:19` 会吞掉第一个数字参数

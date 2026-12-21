@@ -9,7 +9,10 @@ export HERE
 export PYTHONNOUSERSITE=1
 
 WORK=/tmp/wevisone_rkllm_fp16_work
-mkdir -p "$WORK" && cd "$WORK"
+mkdir -p "$WORK"
+cd "$WORK"
+# 后续 mkdir -p rkllm 等相对目标落错目录会静默产出错位产物——断言确认已切入
+[ "$(pwd)" = "$WORK" ] || { echo "cd $WORK 失败 (实际 $(pwd))" >&2; exit 1; }
 mkdir -p rkllm
 
 "${PYTHON:-python}" - <<'PY'
