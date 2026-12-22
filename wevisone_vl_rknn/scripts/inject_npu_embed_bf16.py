@@ -39,11 +39,21 @@ def main():
 
     from PIL import Image
     out = {}
-    for f in sorted(glob.glob(os.path.join(IMGDIR, "*.jpg"))):
+    imgs = sorted(glob.glob(os.path.join(IMGDIR, "*.jpg")))
+    n_skip = 0
+    seen = set()
+    for f in imgs:
+        # key 与上游 board_pull_npu_emb.sh 的 npy 命名同源（同为 basename[:2]）。
+        # 两位截断只对有区分度的编号（04/12…）成立；换成 8 位 hash 告警集时多张图会
+        # 塌到同一 key（ae…），互相覆盖 out[key] 静默丢数据。这里检测并显式告警。
         key = os.path.basename(f)[:2]
+        if key in seen:
+            print(f"[warn] key={key!r} 已被占用（[:2] 截断冲突，见 {f}）；"
+                  f"上游 npy 命名同为 [:2]，请改用有区分度的图片集", file=sys.stderr)
+        seen.add(key)
         ep = os.path.join(EMBDIR, f"{key}.npy")
         if not os.path.exists(ep):
-            print(f"[{key}] 缺 embedding {ep}，跳过"); continue
+            print(f"[{key}] 缺 embedding {ep}，跳过"); n_skip += 1; continue
         arr = np.load(ep, allow_pickle=True)
         main = arr[0].reshape(196, 2048)
         ds = [arr[i].reshape(196, 2048) for i in range(1, 4)]
@@ -63,9 +73,14 @@ def main():
         out[key] = txt
         print(f"[{key}] {txt[:150]}", flush=True)
 
+    os.makedirs("/tmp/wevisone_ab", exist_ok=True)  # 同目录其它注入脚本已建，但独立跑时不假设
     with open("/tmp/wevisone_ab/host_inject_npu.json", "w") as fp:
         json.dump(out, fp, ensure_ascii=False, indent=1)
-    print("saved /tmp/wevisone_ab/host_inject_npu.json")
+    # 结果不完整（全被跳过/大量缺 emb）时不再打印干净的 saved，避免把空 json 当好产物。
+    if len(out) < len(imgs):
+        print(f"[warn] 仅 {len(out)}/{len(imgs)} 图有结果（缺 emb {n_skip}）；"
+              f"若为 key 冲突所致，请检查图片集命名——写出的 json 不完整", file=sys.stderr)
+    print(f"saved /tmp/wevisone_ab/host_inject_npu.json（{len(out)}/{len(imgs)}）")
 
 if __name__ == "__main__":
     main()
