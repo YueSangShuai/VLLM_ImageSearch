@@ -14,6 +14,7 @@
   python tools/extract_attr_query.py --config configs/mars_zh_attr.yaml --name mtest_aq --prefix
 """
 import argparse
+import glob
 import json
 import os
 import random
@@ -58,7 +59,14 @@ def main():
         for i, e in enumerate(entries):
             if args.mode == "span":
                 # 每条目确定性取 1 句（seed+文件序+条目序，跨实验可复现）
-                cap = " ".join(entry_captions(e))
+                # entry_captions 未内联时逐条 open(text_path)，缺文件裸抛 FileNotFoundError
+                # 且循环内堆栈看不出是哪个 json/哪条——补 name/i 上下文后重抛（#48）。
+                try:
+                    cap = " ".join(entry_captions(e))
+                except FileNotFoundError as ex:
+                    raise SystemExit(
+                        f"{name} 第 {i} 条 (id={e.get('id')}) 描述文件缺失: "
+                        f"{e.get('text_path')!r}") from ex
                 got = span_queries(cap, random.Random(args.seed * 1000 + fi * 10**7 + i), k=1)
                 q = got[0] if got else None
             else:
@@ -88,14 +96,27 @@ def main():
     full = texts
     cache_dir = abspath(args.cache_dir)
     os.makedirs(cache_dir, exist_ok=True)
-    out = os.path.join(cache_dir, f"{args.name}_c0_n{len(full)}.pt")
+    # mode 编入文件名：canon/span 行数与内容都不同却曾共用 {name}_c0_nN.pt，先跑一种再跑另一种
+    # 直接互相覆盖、train_mars_zh.sh 的 glob 无从分辨（#45/#47）。canon 保持原名兼容现有接线
+    # （train 用 mtest_a_c* / mtest_aq_c* 探测），仅非 canon 加 _{mode} 后缀。
+    suffix = "" if args.mode == "canon" else f"_{args.mode}"
+    base = f"{args.name}{suffix}"
+    # 清同口径旧分片：换 config/seed/mode 重跑后新 _nN 变、旧 _nM 残留会被 `ls {name}_c*.pt`
+    # 一并命中，eval_attr 把两份不同口径 query 拼起来算出「看着正常却全错」且绕过 entry_pos
+    # 越界校验的假指标（#46）。本工具恒写单分片 _c0，先删同 base 旧片再落盘。
+    for old in glob.glob(os.path.join(cache_dir, f"{base}_c*.pt")):
+        os.remove(old)
+    out = os.path.join(cache_dir, f"{base}_c0_n{len(full)}.pt")
     tmp = out + ".tmp"
+    # meta 记 mode 与入口 test_jsons 名/顺序：span 覆盖 canon 之类可事后审计；#44 让 eval/日志
+    # 能发现「attr 配置 test_jsons 与建 mtest_i 的 mars_zh.yaml 不同步」导致的 entry_pos 整体偏移。
     torch.save({"feats": emb.half(), "ids": torch.tensor(ids, dtype=torch.long),
                 "texts": full, "entry_pos": torch.tensor(entry_pos, dtype=torch.int32),
                 "model": tcfg["model_path"], "prefix": bool(args.prefix),
+                "mode": args.mode, "test_jsons": names,
                 "max_length": int(tcfg["max_length"])}, tmp)
     os.replace(tmp, out)
-    print(f"wrote {out}  shape={tuple(emb.shape)}")
+    print(f"wrote {out}  shape={tuple(emb.shape)}  mode={args.mode}")
 
 
 if __name__ == "__main__":
