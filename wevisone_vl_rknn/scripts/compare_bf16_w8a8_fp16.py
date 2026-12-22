@@ -6,12 +6,31 @@ import json, re, sys
 NUM = re.compile(r"<(\d+)>")
 ALPHA = re.compile(r"[A-Za-z]{3,}")
 
+BOARD_SED = re.compile(r"^\[([^\]_]+)[^\]]*\].*?末次输出\(\d+字\)[:：]\s*(.*)")
+
 def parse_board(path):
-    out = {}
-    for line in open(path, encoding="utf-8"):
-        m = re.match(r"\[(\d+)_debug[^\]]*\]\s+末次输出\(\d+字\):\s*(.*)", line.strip())
-        if m:
-            out[m.group(1)] = m.group(2)
+    """兼容板端两种行格式：run_wevisone_*_board.sh 的 sed 前缀式
+    `[<basename>] ... 末次输出(N字): <输出>`（「末次输出」前可能夹带 bench 计时等文本），
+    以及 A/B 日志式 `<basename>|<输出>`。键统一取 basename 首段（与 parse_bf16 的
+    k.split("_")[0] 对齐，如 04_debug_xxx→04、0bb57776_alert_xxx→0bb57776）；
+    格式不符的行计数告警，不静默丢成空 dict。"""
+    out, n_skipped = {}, 0
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            m = BOARD_SED.match(line)
+            if m:
+                key, val = m.group(1), m.group(2)
+            elif "|" in line:
+                key, val = line.split("|", 1)
+            else:
+                n_skipped += 1
+                continue
+            out[re.split(r"[_\s.]", key, 1)[0]] = val
+    if n_skipped:
+        print(f"[warn] parse_board 跳过 {n_skipped} 行（两种格式均不匹配）", file=sys.stderr)
     return out
 
 def parse_bf16(path):
