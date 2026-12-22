@@ -116,6 +116,14 @@ def main():
     enc = [tok(t, add_special_tokens=False).input_ids for t in texts]
     maxlen = max(len(x) for x in enc)
     print("max tokens:", maxlen)
+    # 下游板端 max_context_len=512（rerank_bench.cpp:47 / export build max_context=512，
+    # 板端日志亦 max_context_limit:512）。超此长度板端会静默截断→基准 token 序列与板端
+    # 实际输入不一致，A/B 结论失真。超限必须硬失败而非带病出基线。
+    MAX_CONTEXT = 512
+    if maxlen > MAX_CONTEXT:
+        over = [t for t, x in zip(texts, enc) if len(x) > MAX_CONTEXT]
+        raise SystemExit(f"maxlen {maxlen} > 板端 max_context {MAX_CONTEXT}："
+                         f"{len(over)} 条序列会被板端截断，A/B 基准不可信，请先缩短 doc/query")
 
     # 主机 bf16：padding 右侧、取每行自己末位位置 logits
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -147,7 +155,10 @@ def main():
     with open(os.path.join(HERE, "rr_ab_tokens.txt"), "w") as f:
         for r, ids in zip(out, enc):
             f.write(f"t{r['idx']}\t" + " ".join(map(str, ids)) + "\n")
-    json.dump(out, open(os.path.join(HERE, "rr_ab_host.json"), "w"), ensure_ascii=False, indent=1)
+    with open(os.path.join(HERE, "rr_ab_host.json"), "w") as _jf:  # 下游三脚本唯一基准产物，半写=全链读到损坏 JSON
+        json.dump(out, _jf, ensure_ascii=False, indent=1)
+        _jf.flush()
+        os.fsync(_jf.fileno())
     print("DONE", len(out), "→ rr_ab_tokens.txt / rr_ab_host.json")
 
 

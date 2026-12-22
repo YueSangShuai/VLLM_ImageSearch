@@ -66,7 +66,10 @@ def main():
     calib = [{"input": t, "target": ""} for t in dict.fromkeys(c["input"] for c in calib)]
     ds = os.path.join(os.getcwd(), "calib.json")
     assert os.path.dirname(os.getcwd()) == "/tmp", "必须 cd /tmp/xxx 后运行（ext4 卷）"
-    json.dump(calib, open(ds, "w"), ensure_ascii=False, indent=1)
+    with open(ds, "w") as _cf:  # 完整落盘再进 build：半写 calib.json 会被静默带入量化→产出「看着成功」的劣化模型
+        json.dump(calib, _cf, ensure_ascii=False, indent=1)
+        _cf.flush()
+        os.fsync(_cf.fileno())
     print(f"calib samples: {len(calib)}")
 
     llm = RKLLM()

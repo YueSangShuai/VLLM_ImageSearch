@@ -40,7 +40,11 @@ m = len(idx)
 ma, mb = sum(ra) / m, sum(rb) / m
 cov = sum((x - ma) * (y - mb) for x, y in zip(ra, rb))
 va = sum((x - ma) ** 2 for x in ra) ** 0.5 * sum((y - mb) ** 2 for y in rb) ** 0.5
-print(f"Spearman={cov/va:.4f}")
+# 任一侧所有 rank 相同（量化输出全同分 / paired 样本仅 1 条）时 va=0，相关系数无定义
+if va == 0:
+    print("Spearman=undefined (all ranks identical on at least one side)")
+else:
+    print(f"Spearman={cov/va:.4f}")
 # 近阈值翻转率：两侧判 0.5 是否一致
 flip = [(i, host[i]["P_bf16"], w[i]) for i in idx if (host[i]["P_bf16"] >= .5) != (w[i] >= .5)]
 print(f"threshold-0.5 flips: {len(flip)}/{n} = {len(flip)/n*100:.2f}%")
