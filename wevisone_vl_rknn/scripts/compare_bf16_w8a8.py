@@ -7,7 +7,8 @@
   token_soup  : 词汤/结构崩坏（非坐标词元乱码）
   oob_coord   : 含 >1000 越界坐标（不丢弃重分组，否则整框错位却仍算 format_ok）
   other       : 其余
-坐标一致性：对 bf16 与 w8a8 都能完整解析出的框，按序做贪心 IoU 配对，报 |Δ坐标|/1000。
+坐标一致性：对两侧各自解出的完整框（format_ok 与 trunc_2pt 均参与，oob_coord 除外），
+按序做贪心 IoU 配对（IoU>=0.5 达标），报 |Δ坐标|/1000。
 """
 import json, re, sys
 
@@ -20,7 +21,7 @@ def parse(txt):
     bare = re.sub(r"\b(persons?|none)\b", " ", bare, flags=re.I)
     words = re.findall(r"[a-zA-Z]{3,}", bare)
     soup = len(words) >= 3
-    refuse = "none" in txt.lower() or "<box>none" in txt
+    refuse = bool(re.search(r"\bnone\b", txt, re.I))  # 词边界：乱码里嵌 none 子串不算拒识(#64)
     if soup and not refuse:
         return [], "token_soup"
     if refuse:
@@ -42,16 +43,16 @@ def iou(a, b):
     ua = (a[2]-a[0])*(a[3]-a[1]) + (b[2]-b[0])*(b[3]-b[1]) - inter
     return inter / ua if ua > 0 else 0.0
 
-def greedy_match(b1, b2):
-    """返回配对 [(i,j,iou)], 贪心取 IoU 最大。"""
+def greedy_match(b1, b2, th=0.5):
+    """返回配对 [(i,j,iou)], 贪心取 IoU 最大；IoU==th 视为达标（#66：原判据 v>0.5
+    使恰等于阈值的配对在两侧差 1e-16 时从配对翻为丢弃，统计不稳）。"""
     pairs, used2 = [], set()
     for i, a in enumerate(b1):
-        best, bj = 0.5, None
-        for j, b in enumerate(b2):
-            if j in used2: continue
-            v = iou(a, b)
-            if v > best: best, bj = v, j
-        if bj is not None:
+        cands = [(iou(a, b), j) for j, b in enumerate(b2) if j not in used2]
+        if not cands:
+            continue
+        best, bj = max(cands)
+        if best >= th:
             pairs.append((i, bj, best)); used2.add(bj)
     return pairs
 
@@ -88,7 +89,9 @@ def main(bf16_path, board_path):
         b2, c2 = parse(bd.get(k, ""))
         # 拒识口径：bf16 拒识 + w8a8 只出一个点且无意义 → 算丢失拒识
         rows.append((k, c1, c2, len(b1), len(b2)))
-        if c1 == "format_ok" and c2 == "format_ok" and b1 and b2:
+        # 分类与对账解耦(#65)：trunc_2pt 侧的完整框照样参与坐标配对，不再因残坐标整图退出；
+        # oob_coord 不参与（越界值会污染 |Δ| 统计）。soup/refuse 分支本就返回空框列表，天然排除。
+        if c1 in ("format_ok", "trunc_2pt") and c2 in ("format_ok", "trunc_2pt") and b1 and b2:
             n_both += 1
             for i, j, _ in greedy_match(b1, b2):
                 deltas += [abs(p - q) / 1000 for p, q in zip(b1[i], b2[j])]
