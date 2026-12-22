@@ -14,6 +14,7 @@ canon（canonical）形态 = 词表序全属性，作评测口径；带 seed 的
 span 短 query（本文件下半部）：长描述按标点切子句，内容天然出词表，
 覆盖 SYNTH/PAB 等无属性库。12-18 抽样实测：收紧规则下纯背景错位残留 <1%。
 """
+import math
 import os
 import random
 import re
@@ -81,10 +82,13 @@ def variant_queries(entry, lexicon, rng, k=2, keep_ratio=0.6, min_keep=2):
     if len(pa) < need:
         return []
     out = []
+    lo = max(min_keep, int(math.ceil(len(pa) * keep_ratio)))  # docstring「>=keep_ratio」→ 下界取 ceil
+    lo = min(lo, len(pa))
     for _ in range(k):
-        n = max(min_keep, int(round(len(pa) * keep_ratio)),
-                rng.randint(min_keep, len(pa)) if len(pa) > min_keep else min_keep)
-        n = min(n, len(pa))
+        # 在 [lo, len(pa)] 区间随机取保留个数：原实现用 max() 三值取大、而第三项上界就是
+        # len(pa)，导致 n 极大概率=全量，随机降属性形同虚设、变体≈canon。改为区间随机，
+        # 才能真正产出属性子集增强（n<len(pa) 时确有空缺）；rng.sample 同时完成子集+乱序。
+        n = rng.randint(lo, len(pa))
         keep = rng.sample(pa, n)
         out.append(render(keep, gender_age_of(entry)))
     return out
