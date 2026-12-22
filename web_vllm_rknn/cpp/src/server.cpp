@@ -888,9 +888,14 @@ void Server::setup_routes() {
         // img.src=item.url 直吃此值。裸 /data/ 在直连板上能加载（服务端前缀
         // 可选），但反代理只映射 /x-search/ 前缀 → 代理侧图全 404 空白。
         // 带上前缀两种访问都正常（服务端剥前缀后照常路由）。
-        for (auto &[file, score] : hits)
+        for (auto &[file, score] : hits) {
+            // file 恒为 "tag/rel"(gallery 扫描所得、天然无 ..)；此处再套一层与 GET /data/*
+            // 路由同口径的 safe_relpath，构成防御纵深：即使 gallery 缓存被投毒/绝对化，
+            // 也不会把越界或绝对 url 拼进结果。合法 tag/rel 项零行为变化。(#52)
+            if (!safe_relpath(file)) continue;
             results.push_back({{"file", file}, {"url", cfg_.url_prefix + "/data/" + file},
                                {"score", score}});
+        }
         res_json(res, {{"success", true}, {"text", text}, {"results", results},
                        {"min_score", min_score}, {"elapsed_ms", ms},
                        {"gallery_size", search_->statusJson()["gallery_size"]},

@@ -69,7 +69,7 @@ def main():
     live_txt = str(cfg["text"].get("live", False)).lower() == "true"
     if live_txt:
         from core.text import live_encode
-        txt_x = live_encode(caps, cfg["text"])
+        txt_x = live_encode(caps, cfg["text"], device=device)
     else:
         txt_x, _ = stack_cache(cfg["eval"]["txt_cache"], cfg["text"]["feat_dim"])
     assert img_x.shape[0] == len(entries) and txt_x.shape[0] == len(caps)
@@ -89,7 +89,7 @@ def main():
         assert qx.shape[0] == len(caps), "前缀缓存与 test.json caption 数不一致"
     elif live_txt:                      # live 模式：前缀 query 也现场推理，免前缀缓存文件
         from core.text import live_encode
-        qx = live_encode(caps, cfg["text"], prefix=True)
+        qx = live_encode(caps, cfg["text"], prefix=True, device=device)
     if qx is not None:
         with torch.no_grad():
             q = model.encode_text(qx.to(device))

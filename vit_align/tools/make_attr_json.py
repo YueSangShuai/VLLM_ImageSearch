@@ -56,11 +56,12 @@ def main():
 
     names = dcfg["train_jsons"]
     names = names if isinstance(names, list) else [names]
+    lex_path = os.path.join(os.path.dirname(os.path.dirname(abspath(__file__))),
+                            "configs", "attr_lexicon.yaml")
+    with open(lex_path, "rb") as _lex:  # 句柄须释放(异常路径也要关)，哈希输入即词表内容
+        lexicon_sha = hashlib.sha1(_lex.read()).hexdigest()[:12]
     meta = {"seed": args.seed, "k": args.k, "span_k": args.span_k, "mars_cap": args.mars_cap,
-            "lexicon_sha": hashlib.sha1(
-                open(os.path.join(os.path.dirname(os.path.dirname(abspath(__file__))),
-                                  "configs", "attr_lexicon.yaml"), "rb").read()
-            ).hexdigest()[:12],
+            "lexicon_sha": lexicon_sha,
             "files": {}}
 
     for name in names:

@@ -77,7 +77,7 @@ def main():
         raise SystemExit(f"图像缓存 {img_x.shape[0]} != json 条目 {len(entries)}，请先重新提取")
     if live_txt:
         from core.text import live_encode
-        txt_x = live_encode(captions, cfg["text"]).half()
+        txt_x = live_encode(captions, cfg["text"], device=device).half()
     else:
         txt_x, _ = stack_cache(tcfg["txt_cache"], cfg["text"]["feat_dim"],
                                dtype=torch.float16)
@@ -93,7 +93,7 @@ def main():
         raise SystemExit(f"test 图像缓存 {t_img.shape[0]} != test.json 条目 {len(t_entries)}")
     if live_txt:
         from core.text import live_encode
-        t_txt = live_encode(t_caps, cfg["text"])
+        t_txt = live_encode(t_caps, cfg["text"], device=device)
     else:
         t_txt, _ = stack_cache(cfg["eval"]["txt_cache"], cfg["text"]["feat_dim"])
         if t_txt.shape[0] != len(t_caps):
