@@ -52,7 +52,6 @@ def main():
         band = 0 if r["P_bf16"] < .1 else 1 if r["P_bf16"] < .5 else 2
         by_q.setdefault((r["query"], band), []).append(r)
     calib, seen_docs = [], set()
-    qi = 0
     for key in sorted(by_q):
         pool = sorted(by_q[key], key=lambda r: len(r["doc"]))
         picks = [pool[0], pool[len(pool) // 2], pool[-1]] if len(pool) >= 3 else pool
@@ -61,7 +60,6 @@ def main():
                 continue
             calib.append({"input": build_chatml(p["query"], p["doc"]), "target": ""})
             seen_docs.add(p["doc"])
-        qi += 1
     # 去重 prompt（同 query 同 doc 只留一条）
     calib = [{"input": t, "target": ""} for t in dict.fromkeys(c["input"] for c in calib)]
     ds = os.path.join(os.getcwd(), "calib.json")
