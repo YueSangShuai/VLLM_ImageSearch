@@ -24,8 +24,8 @@
 - [x] #8 `wevisone_vl_rknn/scripts/board_pull_npu_emb.sh:25` — `timeout 40` 包在主机侧 `ssh_pi.py` 外层、而内层 `ssh_pi.py` 自身默认/传入超时是 30s（`ssh_pi.py:19` 会吞掉第一个数字参数 ｜ commit 3245356 ｜ 内层超时 30→180（板端实测≈55s）、外层兜底 240；只看回传 OK 计数，<6 即中止不 pull
 - [x] #9 `wevisone_vl_rknn/scripts/compare_bf16_w8a8.py:15` — `parse(txt)` 中 `n_coord = [int(v) for v in n_coord if int(v) <= 1000]` 先过滤掉 >1000 的坐标，然后 ` ｜ commit 6cb61dc ｜ 保留完整坐标序列分组+新增 oob_coord 分类，越界不再引发整框错位
 - [x] #10 `wevisone_vl_rknn/scripts/compare_bf16_w8a8.py:58` — `main(bf16_path, board_path)` 直接 `line.strip().split("|", 1)` 解析板端文件，但生成 `full_board.txt`  ｜ commit 6cb61dc ｜ load_board 兼容管道式与 sed 式两种板端行格式，不符行计数告警
-- [ ] #11 `wevisone_vl_rknn/scripts/compare_bf16_w8a8_fp16.py:0` — `parse_board` 只匹配 `[<id>_debug...] 末次输出(N字): ...`，但生成 `full_board.txt` / `fp16_board.txt` 
-- [ ] #12 `wevisone_vl_rknn/scripts/deploy/find_board.py:20` — `find_board.py` 把板子密码 `pi` 硬编码在源码里（第 21 行 `sp.sendline("pi")`），配合上面拼出的 `pi@{ip}` 登录串，属于明文凭
+- [x] #11 `wevisone_vl_rknn/scripts/compare_bf16_w8a8_fp16.py:0` — `parse_board` 只匹配 `[<id>_debug...] 末次输出(N字): ...`，但生成 `full_board.txt` / `fp16_board.txt`  ｜ commit 120e24e ｜ 正则 .*?末次输出 容忍夹带文本，兼容管道式，键取首段，不符行告警
+- [x] #12 `wevisone_vl_rknn/scripts/deploy/find_board.py:20` — `find_board.py` 把板子密码 `pi` 硬编码在源码里（第 21 行 `sp.sendline("pi")`），配合上面拼出的 `pi@{ip}` 登录串，属于明文凭 ｜ commit a5ed62f ｜ BOARD_PASS 环境变量优先，未设 getpass 交互输入；ssh_pi/scp_pi 同款问题另见 #78/#188
 - [ ] #13 `wevisone_vl_rknn/scripts/deploy/run_cross_ab_dump_board.sh:31` — `run_mode()` 里 `lib.rkllm_run` 若返回非 0（NPU 忙/内存不足/模型被上一轮占用），回调一次都不会执行，`steps.jsonl` 就是空文件、也
 - [ ] #14 `wevisone_vl_rknn/scripts/deploy/run_cross_ab_loop.sh:26` — `pull` 到 `$OUT/board_steps` 这一行存在两个问题：1) `scp_pi.py` 是把远端文件放进 `dest` 目录（`args += [remote..
 - [ ] #15 `wevisone_vl_rknn/scripts/deploy/run_fix_probe_board.sh:44` — 脚本末尾直接展开两个可能为空的数组，但只开了 `set -uo pipefail`（未开 `set -u` 的除外）：bash 在 `set -u`（即 `-o nounset`，
