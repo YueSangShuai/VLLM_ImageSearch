@@ -6,7 +6,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 KEY="${1:-04}"
 STEPS="${2:-0 1 2 3 4}"
 OUT="$HERE/../../data/cross_ab"
-mkdir -p "$OUT"
+# board_steps 必须是目录：scp_pi.py 把远端文件放进 --dest 目录，目录不存在时
+# scp 会退化成「写成名为 board_steps 的单文件」，与后续步骤互相覆盖。
+mkdir -p "$OUT/board_steps"
 
 echo "== 拉板端 runner =="
 python3 "$HERE/scp_pi.py" push --dest /home/pi/wevisone_test/ "$HERE/run_cross_ab_dump_board.sh"
