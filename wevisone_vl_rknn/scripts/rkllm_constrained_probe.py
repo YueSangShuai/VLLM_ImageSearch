@@ -146,12 +146,22 @@ KEYMAP = {"<box>": "box", "</box>": "box_c", "<point>": "point",
 def load_ids(path):
     ids = dict(DEF_IDS)
     if path and os.path.exists(path):
-        raw = json.load(open(path))
+        with open(path) as f:
+            raw = json.load(f)
         for k, v in raw.items():
-            if k in KEYMAP and isinstance(v, list) and len(v) == 1:
-                ids[KEYMAP[k]] = v[0]
-            elif k == "_eos":
+            if k == "_eos":
                 ids["eos"] = v
+            elif k in KEYMAP:
+                if isinstance(v, list) and len(v) == 1:
+                    ids[KEYMAP[k]] = v[0]
+                else:
+                    # 不静默：回退 DEF_IDS 会让约束解码按错位的协议 id 做 mask，
+                    # 与 dump_protocol_ids.py 的单 token 校验两端呼应。
+                    print(f"[warn] protocol id {k!r} 非单 token ({v!r})，"
+                          f"回退 DEF_IDS={DEF_IDS[KEYMAP[k]]}，约束 mask 可能错位",
+                          file=sys.stderr)
+    elif path:
+        print(f"[warn] --ids {path} 不存在，全部使用 DEF_IDS 硬编码协议 id", file=sys.stderr)
     return ids
 
 
