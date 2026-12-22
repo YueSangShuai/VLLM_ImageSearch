@@ -35,7 +35,16 @@ TRAIN_ATTR="$JA/SYNTH_train_zh.json $JA/MARS_val_zh.json $JA/MARS_train_zh.json 
 if [[ "$MODE" == attr ]]; then
   # 属性短 query 全链路（幂等）：内联 json -> 全量文本缓存 mtrain_at（captions 展开~13.5M）
   #                     -> test 短 query 缓存 mtest_a / mtest_aq（上线短查询口径，与 t 系命名隔离）
-  [ -f "$JA/_meta.json" ] || run "$PY" tools/make_attr_json.py --config $CFG_ATTR
+  # 图像/文本短 query 都依赖 mtest_i 行序（entry_pos 指向 test 图像缓存行），缺图像缓存先失败。
+  [ -f cache/mtest_i.done ] || { echo "!! attr 模式需先跑 image 模式建 mtest_i 图像缓存" | tee -a "$LOG"; exit 1; }
+  # 重建判据用 TRAIN_ATTR 全在位、而非仅 _meta.json 存在：_meta 上次成功后若清单新增 split，
+  # 仅判 _meta 会跳过重建→新 split 的 attr json 缺失、下游读到截断集（#42）。
+  _miss=0; for j in $TRAIN_ATTR; do [ -f "$j" ] || _miss=1; done
+  [ "$_miss" -eq 0 ] && [ -f "$JA/_meta.json" ] || run "$PY" tools/make_attr_json.py --config $CFG_ATTR
+  # 提取前断言，避免 make_attr_json 部分落盘（dst 逐文件非原子写）仍继续跑（#42/#43）
+  for j in $TRAIN_ATTR; do
+    [ -f "$j" ] || { echo "!! 缺 attr json: $j（make_attr_json 未完整产出）" | tee -a "$LOG"; exit 1; }
+  done
   [ -f cache/mtrain_at.done ] || {
     run "$PY" tools/extract_text_feats.py --config $CFG_ATTR --json $TRAIN_ATTR --name mtrain_at --batch-size 512
     touch cache/mtrain_at.done; }
