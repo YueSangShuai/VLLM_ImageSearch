@@ -17,7 +17,11 @@ MODEL="$HERE/models/WeVisOne-VL-2B-compat457"
 cd "$DEMO"
 # ⚠️ ONNX 输出路径由 model_name 硬编码（onnx/qwen3-vl_vision.onnx），与基座重名：
 #    先把别人的旧产物挪走保护，再导出（2026-12-15 曾因此覆盖过基座 ONNX 中间产物）
-[ -e onnx/qwen3-vl_vision.onnx ] && mv onnx/qwen3-vl_vision.onnx onnx/qwen3-vl_vision.onnx.foreign
+# 注：短路的 [ -e X ] && mv 在 set -e 下不会击穿（bash 对 && 列表的非末命令豁免 errexit，
+# 实测验证），评审「脚本在此退出」不实；但依赖该豁免脆弱，改显式 if 更自明。
+if [ -e onnx/qwen3-vl_vision.onnx ]; then
+  mv onnx/qwen3-vl_vision.onnx onnx/qwen3-vl_vision.onnx.foreign
+fi
 # 1) ONNX（fp32, opset15; 架构同名，直接走 qwen3-vl 分支）
 python export/export_vision.py \
   --path="$MODEL" --model_name=qwen3-vl --height=448 --width=448
