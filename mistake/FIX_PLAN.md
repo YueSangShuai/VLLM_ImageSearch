@@ -46,7 +46,7 @@
 - [x] #27 `structbert_npu/rkllm/cmp_rr_ab.py:42` — `va` 是两个 rank 数组标准差的乘积 ｜ commit（本次）｜ 核实属实：一侧全同分/paired 仅 1 条时 va=0，`cov/va` ZeroDivisionError；va==0 打 undefined 分支
 - [x] #28 `structbert_npu/rkllm/export_reranker_v2.py:69` — `json.dump(calib, open(ds, "w"), ...)` 未用 with，calib.json 是本变体激活量化的唯一校准输入；若写入未完成就进入 `llm.b ｜ commit（本次）｜ 核实属实，纯 with 健壮性(约定豁免精度保护)：改 with+flush+fsync，不改写入字节
 - ⛔ #29 `structbert_npu/rkllm/export_reranker_v2.py:54` — `seen_docs` 跨 query 累积，未在每个 query 迭代时重置 ｜ 不动(精度保护：2026-12-22 用户指令，reranker 校准采样逻辑，改动→重导后量化分数漂移)
-- [x] #30 `structbert_npu/rkllm/export_reranker_v2_hyb.py:69` — 与 export_reranker_v2.py 同样的两处问题：写 calib.json 未用 with（校准集写入不完整会被静默带入 build，产出“看着成功”的劣化模型）；` ｜ commit（本次）｜ 同 #28 修 with 部分(with+flush+fsync)；其 seen_docs 部分是 #31(精度保护不动)
+- [x] #30 `structbert_npu/rkllm/export_reranker_v2_hyb.py:69` — 与 export_reranker_v2.py 同样的两处问题：写 calib.json 未用 with（校准集写入不完整会被静默带入 build，产出“看着成功”的劣化模型）；` ｜ commit（本次）｜ 两处都修：calib.json 改 with+flush+fsync(同#28)；死变量 `qi`(赋值累加未用)删除——hyb 与 v2 两文件的同款 qi 一并清(v2 的 qi 属 #28 同函数零风险清理)
 - ⛔ #31 `structbert_npu/rkllm/export_reranker_v2_hyb.py:54` — 与 export_reranker_v2.py 相同：`seen_docs` 跨所有 query 累积，band 0/1 中后续 query 的候选 doc 若已被先前 query ｜ 不动(同 #29 精度保护)
 - [x] #32 `structbert_npu/rkllm/gen_rr_ab.py:150` — 作为下游三处脚本（cmp_rr_ab.py / export_reranker_v2*.py / bge_cascade_check.py）的唯一基准产物，这里的 `json.du ｜ commit（本次）｜ 核实属实：rr_ab_host.json 半写→下游全链读到损坏 JSON；with+flush+fsync
 - [x] #33 `structbert_npu/rkllm/gen_rr_ab.py:117` — `maxlen` 已计算并打印，但未与下游 `max_context=512`（rerank_bench.cpp:47、export 脚本）做校验 ｜ commit（本次）｜ 核实属实(板端日志亦 max_context_limit:512)：maxlen>512 raise SystemExit，防带病基线
