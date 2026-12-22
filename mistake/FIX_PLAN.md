@@ -43,13 +43,13 @@
 - [x] #24 `.gitignore:131` — `run_cross_ab_loop.sh` 把板端产物拉回 `$HERE/../../data/cross_ab`（即 `wevisone_vl_rknn/data/cross_ ｜ commit（本次）｜ 核实属实(cross_ab 数百 MB logits 目前只靠刚加的 /data/ 一条防线)。加全局 `*.f32` 兜底(无 .f32 被跟踪,安全)。**拒绝** review 的全局 `*.jsonl`：仓库已跟踪 5 个 baseline_*.jsonl，全局规则会误导后续新增基线、语义错误
 - [x] #25 `.gitignore:128` — 与已确认的 `make_compat_dir.sh` 产出 `models/WeVisOne-VL-2B-compat457/` 不在 `/wevisone_vl_rknn/mod ｜ commit（本次）｜ 不修(误报: grep 全仓 9 处 compat457 路径全部用连字符 `-compat457`，与 make_compat_dir.sh 一致，「三脚本用下划线 _compat457」前提错误；compat457 覆盖同 #23 已被 /models/ 覆盖)
 - [x] #26 `.gitignore:126` — 本批忽略规则只挡住了 `.npy`（第 19 行全局）一类产物，图/文本类实验数据仍会入库： ｜ commit（本次）｜ 核实：full_imgs/*.jpg 属真实帧但已被 /data/ 覆盖，按建议补 `/wevisone_vl_rknn/data/full_imgs/` 显式兜底(全局 *.f32 见 #24)。rerank_prompts/tokens.txt **不修(误报)**：make_prompts.py 内容硬编码合成用例(「穿黑色上衣的男人」构造样例)非真实线上规则，且属仓库既有「可再生基线」跟踪约定(同 gecko/lfm baseline)，对已跟踪文件加 ignore 是死配置
-- [ ] #27 `structbert_npu/rkllm/cmp_rr_ab.py:42` — `va` 是两个 rank 数组标准差的乘积
-- [ ] #28 `structbert_npu/rkllm/export_reranker_v2.py:69` — `json.dump(calib, open(ds, "w"), ...)` 未用 with，calib.json 是本变体激活量化的唯一校准输入；若写入未完成就进入 `llm.b
-- [ ] #29 `structbert_npu/rkllm/export_reranker_v2.py:54` — `seen_docs` 跨 query 累积，未在每个 query 迭代时重置
-- [ ] #30 `structbert_npu/rkllm/export_reranker_v2_hyb.py:69` — 与 export_reranker_v2.py 同样的两处问题：写 calib.json 未用 with（校准集写入不完整会被静默带入 build，产出“看着成功”的劣化模型）；`
-- [ ] #31 `structbert_npu/rkllm/export_reranker_v2_hyb.py:54` — 与 export_reranker_v2.py 相同：`seen_docs` 跨所有 query 累积，band 0/1 中后续 query 的候选 doc 若已被先前 query
-- [ ] #32 `structbert_npu/rkllm/gen_rr_ab.py:150` — 作为下游三处脚本（cmp_rr_ab.py / export_reranker_v2*.py / bge_cascade_check.py）的唯一基准产物，这里的 `json.du
-- [ ] #33 `structbert_npu/rkllm/gen_rr_ab.py:117` — `maxlen` 已计算并打印，但未与下游 `max_context=512`（rerank_bench.cpp:47、export 脚本）做校验
+- [x] #27 `structbert_npu/rkllm/cmp_rr_ab.py:42` — `va` 是两个 rank 数组标准差的乘积 ｜ commit（本次）｜ 核实属实：一侧全同分/paired 仅 1 条时 va=0，`cov/va` ZeroDivisionError；va==0 打 undefined 分支
+- [x] #28 `structbert_npu/rkllm/export_reranker_v2.py:69` — `json.dump(calib, open(ds, "w"), ...)` 未用 with，calib.json 是本变体激活量化的唯一校准输入；若写入未完成就进入 `llm.b ｜ commit（本次）｜ 核实属实，纯 with 健壮性(约定豁免精度保护)：改 with+flush+fsync，不改写入字节
+- ⛔ #29 `structbert_npu/rkllm/export_reranker_v2.py:54` — `seen_docs` 跨 query 累积，未在每个 query 迭代时重置 ｜ 不动(精度保护：2026-12-22 用户指令，reranker 校准采样逻辑，改动→重导后量化分数漂移)
+- [x] #30 `structbert_npu/rkllm/export_reranker_v2_hyb.py:69` — 与 export_reranker_v2.py 同样的两处问题：写 calib.json 未用 with（校准集写入不完整会被静默带入 build，产出“看着成功”的劣化模型）；` ｜ commit（本次）｜ 同 #28 修 with 部分(with+flush+fsync)；其 seen_docs 部分是 #31(精度保护不动)
+- ⛔ #31 `structbert_npu/rkllm/export_reranker_v2_hyb.py:54` — 与 export_reranker_v2.py 相同：`seen_docs` 跨所有 query 累积，band 0/1 中后续 query 的候选 doc 若已被先前 query ｜ 不动(同 #29 精度保护)
+- [x] #32 `structbert_npu/rkllm/gen_rr_ab.py:150` — 作为下游三处脚本（cmp_rr_ab.py / export_reranker_v2*.py / bge_cascade_check.py）的唯一基准产物，这里的 `json.du ｜ commit（本次）｜ 核实属实：rr_ab_host.json 半写→下游全链读到损坏 JSON；with+flush+fsync
+- [x] #33 `structbert_npu/rkllm/gen_rr_ab.py:117` — `maxlen` 已计算并打印，但未与下游 `max_context=512`（rerank_bench.cpp:47、export 脚本）做校验 ｜ commit（本次）｜ 核实属实(板端日志亦 max_context_limit:512)：maxlen>512 raise SystemExit，防带病基线
 - [ ] #34 `structbert_npu/scripts/bge_cascade_check.py:54` — 脚本注释声明“口径 = 线上 web_vllm_rknn/cpp”，但线上 text_embedder.cpp 的 tokenize() 在切词前对文本做了 `lower_cp`（
 - [ ] #35 `structbert_npu/scripts/bge_cascade_check.py:40` — `idx` 只与 "v2 w8a8" 取交集，但内层循环遍历整个 `board`
 - [ ] #36 `structbert_npu/scripts/bge_cascade_check.py:60` — `spos`（正例 BGE 分数数组）和 `len(pos)` 在 `pos` 为空时会分别触发 numpy `IndexError` 和 Python `ZeroDivision
