@@ -41,7 +41,7 @@ python3 -u "$T/rkllm_logit_probe.py" \
   --modes "${MODE:-2}" \
   --max-new "${MAXNEW:-8}" \
   --img-start "$A_START" --img-end "$A_END" --img-content "$A_CONTENT" \
-  "${TARGS[@]}" "${DARGS[@]}" > "$LOG" 2>&1
+  ${TARGS[@]+"${TARGS[@]}"} ${DARGS[@]+"${DARGS[@]}"} > "$LOG" 2>&1
 RC=$?
 echo "probe rc=$RC"
 grep -a "Prompt text\|Prompt tokens\|Prefill\|chat_template\|chat template" "$LOG" | head -8
