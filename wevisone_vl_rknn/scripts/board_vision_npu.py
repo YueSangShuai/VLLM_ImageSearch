@@ -40,14 +40,21 @@ class TensorAttr(ctypes.Structure):
 
 
 def main():
+    # deploy/board_pull_npu_emb.sh 按位置传 [lib] 作第 4 参；参不足时给明确用法而非裸 unpack。#62
+    if len(sys.argv) < 4:
+        raise SystemExit("用法: board_vision_npu.py <model.rknn> <pixel_nhwc_u8.npy> <out_npy> [lib]")
     model, px_path, out_npy = sys.argv[1:4]
     lib = sys.argv[4] if len(sys.argv) > 4 else "/home/web_vllm_rknn/lib/librknnrt.so"
 
     px = np.load(px_path)
     if px.ndim == 4:
-        px = px[0]
+        px = px[0]          # (1,H,W,3) NHWC batch → 去 batch；NCHW 会被下方 C 维校验挡下
     px = np.ascontiguousarray(px, dtype=np.uint8)
-    h, w, c = px.shape
+    # 只支持 NHWC：末维须为 3 通道。(H,W)/(3,H,W) 等错误布局在此拒绝，避免 h,w,c 解包错位
+    # 或把 NCHW 当 NHWC 喂进去（喂进去后尺寸对不上只会得到静默错误的 embedding）。#60/#176
+    if px.ndim != 3 or px.shape[2] != 3:
+        raise SystemExit(f"输入需 (H,W,3) 或 (1,H,W,3) NHWC uint8，实得 shape={px.shape}"
+                         f"（NCHW(3,H,W) 等布局不支持）")
 
     L = ctypes.CDLL(lib)
     ctx = ctypes.c_void_p()
@@ -56,47 +63,57 @@ def main():
     rc = L.rknn_init(ctypes.byref(ctx), buf, u32(len(blob)), u32(0), None)
     assert rc == 0, f"rknn_init {rc}"
 
-    io = InOutNum()
-    assert L.rknn_query(ctx, 0, ctypes.byref(io), ctypes.sizeof(io)) == 0
-    print(f"inputs={io.n_input} outputs={io.n_output}")
-    for i in range(io.n_input):
-        a = TensorAttr(); a.index = i
-        L.rknn_query(ctx, 1, ctypes.byref(a), ctypes.sizeof(a))
-        print(f"  in[{i}] {a.name.decode()} dims={list(a.dims[:a.n_dims])} type={a.type} fmt={a.fmt}")
-    for i in range(io.n_output):
-        a = TensorAttr(); a.index = i
-        L.rknn_query(ctx, 2, ctypes.byref(a), ctypes.sizeof(a))
-        print(f"  out[{i}] {a.name.decode()} dims={list(a.dims[:a.n_dims])} type={a.type}")
-    assert io.n_input == 1, f"expect 1 input (grid baked), got {io.n_input}"
+    outs = None   # try/finally 里判空释放：init 成功后任一路径都要清 ctx/输出缓冲（#177）
+    try:
+        io = InOutNum()
+        assert L.rknn_query(ctx, 0, ctypes.byref(io), ctypes.sizeof(io)) == 0
+        print(f"inputs={io.n_input} outputs={io.n_output}")
+        for i in range(io.n_input):
+            a = TensorAttr(); a.index = i
+            L.rknn_query(ctx, 1, ctypes.byref(a), ctypes.sizeof(a))
+            print(f"  in[{i}] {a.name.decode()} dims={list(a.dims[:a.n_dims])} type={a.type} fmt={a.fmt}")
+        for i in range(io.n_output):
+            a = TensorAttr(); a.index = i
+            L.rknn_query(ctx, 2, ctypes.byref(a), ctypes.sizeof(a))
+            print(f"  out[{i}] {a.name.decode()} dims={list(a.dims[:a.n_dims])} type={a.type}")
+        assert io.n_input == 1, f"expect 1 input (grid baked), got {io.n_input}"
 
-    ins = (RknnInput * 1)()
-    ins[0].index = 0
-    ins[0].buf = px.ctypes.data_as(ctypes.c_void_p)
-    ins[0].size = u32(px.nbytes)
-    ins[0].pass_through = 0
-    ins[0].type = 3          # RKNN_TENSOR_UINT8
-    ins[0].fmt = 1           # RKNN_TENSOR_NHWC
-    assert L.rknn_inputs_set(ctx, 1, ins) == 0, "inputs_set"
-    assert L.rknn_run(ctx, None) == 0, "run"
+        ins = (RknnInput * 1)()
+        ins[0].index = 0
+        ins[0].buf = px.ctypes.data_as(ctypes.c_void_p)
+        ins[0].size = u32(px.nbytes)
+        ins[0].pass_through = 0
+        ins[0].type = 3          # RKNN_TENSOR_UINT8
+        ins[0].fmt = 1           # RKNN_TENSOR_NHWC
+        assert L.rknn_inputs_set(ctx, 1, ins) == 0, "inputs_set"
+        assert L.rknn_run(ctx, None) == 0, "run"
 
-    outs = (RknnOutput * io.n_output)()
-    for j in range(io.n_output):
-        outs[j].index = j
-        outs[j].want_float = 1
-        outs[j].is_prealloc = 0
-    assert L.rknn_outputs_get(ctx, io.n_output, outs, None) == 0, "outputs_get"
+        outs = (RknnOutput * io.n_output)()
+        for j in range(io.n_output):
+            outs[j].index = j
+            outs[j].want_float = 1
+            outs[j].is_prealloc = 0
+        assert L.rknn_outputs_get(ctx, io.n_output, outs, None) == 0, "outputs_get"
 
-    results = []
-    for j in range(io.n_output):
-        arr = np.ctypeslib.as_array(
-            (ctypes.c_float * (outs[j].size // 4)).from_address(outs[j].buf)).copy()
-        results.append(arr)
-        print(f"  out[{j}] size={outs[j].size}B elems={arr.shape}")
-    L.rknn_outputs_release(ctx, io.n_output, outs)
-    L.rknn_destroy(ctx)
+        results = []
+        for j in range(io.n_output):
+            arr = np.ctypeslib.as_array(
+                (ctypes.c_float * (outs[j].size // 4)).from_address(outs[j].buf)).copy()
+            results.append(arr)
+            print(f"  out[{j}] size={outs[j].size}B elems={arr.shape}")
 
-    np.save(out_npy, results[0] if len(results) == 1 else results, allow_pickle=(len(results) > 1))
-    print("saved", out_npy)
+        # 契约：本 npy 段数 = 视觉塔输出数(WeVisOne = 1 主 embedding + 3 deepstack = 4)，
+        # 下游 bf16_logits_prefix/prec_ab/inject_npu_embed_* 均按 len(arr)==4 / arr[0..3] 解析。
+        # n_output 若变动须与所有消费方同改；单输出存裸数组、多输出存 object-array。#61
+        np.save(out_npy, results[0] if len(results) == 1 else results,
+                allow_pickle=(len(results) > 1))
+        print("saved", out_npy)
+    finally:
+        # 不用 assert 中断即泄漏：outputs_get 之后的 assert/异常也要 release+destroy，
+        # 板端 6 图连跑时避免 NPU 缓冲/ctx 泄漏。#177
+        if outs is not None:
+            L.rknn_outputs_release(ctx, io.n_output, outs)
+        L.rknn_destroy(ctx)
 
 
 if __name__ == "__main__":
