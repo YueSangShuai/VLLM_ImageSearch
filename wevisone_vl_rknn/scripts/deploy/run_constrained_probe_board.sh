@@ -22,6 +22,9 @@ timeout 600 python3 -u "$T/rkllm_constrained_probe.py" \
 RC=$?
 echo "probe rc=$RC"
 
-flock -u 9 2>/dev/null || true
-bash start_svc_board.sh
+flock -u 9 2>/dev/null || true   # 本脚本未 exec 9>，仅防继承自父进程的锁
+# #82：与 smoke/loop 同款绝对路径；set -uo 下失败不退出，必须显式判退出码，
+# 否则 pkill 过的线上服务没拉起还打 DONE，服务默默下线。
+bash /home/web_vllm_rknn/start_svc_board.sh \
+  || echo "WARN: start_svc_board.sh 拉起失败，线上服务未恢复" >&2
 echo "DONE rc=$RC out=$OUT"
