@@ -26,9 +26,9 @@
 - [x] #10 `wevisone_vl_rknn/scripts/compare_bf16_w8a8.py:58` — `main(bf16_path, board_path)` 直接 `line.strip().split("|", 1)` 解析板端文件，但生成 `full_board.txt`  ｜ commit 6cb61dc ｜ load_board 兼容管道式与 sed 式两种板端行格式，不符行计数告警
 - [x] #11 `wevisone_vl_rknn/scripts/compare_bf16_w8a8_fp16.py:0` — `parse_board` 只匹配 `[<id>_debug...] 末次输出(N字): ...`，但生成 `full_board.txt` / `fp16_board.txt`  ｜ commit 120e24e ｜ 正则 .*?末次输出 容忍夹带文本，兼容管道式，键取首段，不符行告警
 - [x] #12 `wevisone_vl_rknn/scripts/deploy/find_board.py:20` — `find_board.py` 把板子密码 `pi` 硬编码在源码里（第 21 行 `sp.sendline("pi")`），配合上面拼出的 `pi@{ip}` 登录串，属于明文凭 ｜ commit a5ed62f ｜ BOARD_PASS 环境变量优先，未设 getpass 交互输入；ssh_pi/scp_pi 同款问题另见 #78/#188
-- [ ] #13 `wevisone_vl_rknn/scripts/deploy/run_cross_ab_dump_board.sh:31` — `run_mode()` 里 `lib.rkllm_run` 若返回非 0（NPU 忙/内存不足/模型被上一轮占用），回调一次都不会执行，`steps.jsonl` 就是空文件、也
-- [ ] #14 `wevisone_vl_rknn/scripts/deploy/run_cross_ab_loop.sh:26` — `pull` 到 `$OUT/board_steps` 这一行存在两个问题：1) `scp_pi.py` 是把远端文件放进 `dest` 目录（`args += [remote..
-- [ ] #15 `wevisone_vl_rknn/scripts/deploy/run_fix_probe_board.sh:44` — 脚本末尾直接展开两个可能为空的数组，但只开了 `set -uo pipefail`（未开 `set -u` 的除外）：bash 在 `set -u`（即 `-o nounset`，
+- [x] #13 `wevisone_vl_rknn/scripts/deploy/run_cross_ab_dump_board.sh:31` — `run_mode()` 里 `lib.rkllm_run` 若返回非 0（NPU 忙/内存不足/模型被上一轮占用），回调一次都不会执行，`steps.jsonl` 就是空文件、也 ｜ commit a0277bd ｜ dump 前清同名残留+跑后校验非空否则 exit 1；评审所指无条件 rm 实为 loop.sh 的保护性清理
+- [x] #14 `wevisone_vl_rknn/scripts/deploy/run_cross_ab_loop.sh:26` — `pull` 到 `$OUT/board_steps` 这一行存在两个问题：1) `scp_pi.py` 是把远端文件放进 `dest` 目录（`args += [remote.. ｜ commit 33d7c7a ｜ mkdir -p $OUT/board_steps；OUT 本身早已 mkdir(评审第2点不实)
+- [x] #15 `wevisone_vl_rknn/scripts/deploy/run_fix_probe_board.sh:44` — 脚本末尾直接展开两个可能为空的数组，但只开了 `set -uo pipefail`（未开 `set -u` 的除外）：bash 在 `set -u`（即 `-o nounset`， ｜ commit cd3db6d ｜ ${TARGS[@]+"${TARGS[@]}"} 防空数组 set -u 炸
 - [ ] #16 `wevisone_vl_rknn/scripts/dump_protocol_ids.py:35` — `tk.encode(t, add_special_tokens=False)` 对 `' '`、`','`、`'none'` 以及未注册为 special/added token
 - [ ] #17 `wevisone_vl_rknn/scripts/export_vision.sh:20` — `[ -e ... ] && mv ...` 在 `set -euo pipefail` 下会击穿脚本：当 `onnx/qwen3-vl_vision.onnx` 不存在（首次运行
 - [ ] #18 `wevisone_vl_rknn/scripts/inject_npu_embed_bf16.py:43` — `out` 的 key 是 `os.path.basename(f)[:2]`，只能正确覆盖两位编号（`04`、`12`）；而 `board_pull_npu_emb.sh` 拉回
