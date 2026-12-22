@@ -33,9 +33,9 @@
 - [x] #17 `wevisone_vl_rknn/scripts/export_vision.sh:20` — `[ -e ... ] && mv ...` 在 `set -euo pipefail` 下会击穿脚本：当 `onnx/qwen3-vl_vision.onnx` 不存在（首次运行 ｜ commit 37655dd ｜ 核实为误报(set -e 对 && 列表非末命令豁免，实测)，仍按建议改显式 if
 - [x] #18 `wevisone_vl_rknn/scripts/inject_npu_embed_bf16.py:43` — `out` 的 key 是 `os.path.basename(f)[:2]`，只能正确覆盖两位编号（`04`、`12`）；而 `board_pull_npu_emb.sh` 拉回 ｜ commit 62e1dfc ｜ seen 集合检测 [:2] 冲突告警+结果数<图片数不再打干净 saved+补 makedirs(顺带 #118 根因)
 - [x] #19 `wevisone_vl_rknn/scripts/rkllm_constrained_probe.py:320` — `input_type` 枚举值与 `rkllm.h` 定义不一致：`RKLLM_INPUT_PROMPT=0 / RKLLM_INPUT_TOKEN=1 / RKLLM_INPU ｜ commit（本次）｜ 核实属实：rkllm.h 枚举 PROMPT=0/TOKEN=1/EMBED=2/MULTIMODAL=3，脚本 token 注入误写 2（实为 EMBED）、prompt 注入误写 1（实为 TOKEN），已改 1/0；首帧 multimodal=3 本就正确。此 bug 即 v1「TOKEN 注入生成器冻结」的候选真因
-- [ ] #20 `wevisone_vl_rknn/scripts/rkllm_constrained_probe.py:273` — `r.logits.logits` 是 `POINTER(c_float)`，当 runtime 回传 NULL 指针时（收尾步、或 GET_LOGITS 缓冲已释放的异常场景），
-- [ ] #21 `wevisone_vl_rknn/scripts/rkllm_constrained_probe.py:321` — `n_tokens` 未赋值：`RKLLMTokenInput` 是 `{int32_t* input_ids; size_t n_tokens;}`，而上面 `memset` 已
-- [ ] #22 `wevisone_vl_rknn/scripts/rkllm_constrained_probe.py:191` — `feed()` 与 `mask_illegal()` 的约束集不一致：`mask_illegal` 只在「坐标不足 4」时屏蔽闭合/EOS，对新开标签（`<box>`/`<poi
+- [x] #20 `wevisone_vl_rknn/scripts/rkllm_constrained_probe.py:273` — `r.logits.logits` 是 `POINTER(c_float)`，当 runtime 回传 NULL 指针时（收尾步、或 GET_LOGITS 缓冲已释放的异常场景）， ｜ commit（本次）｜ 核实属实：want_logits 仅查 vocab_size/num_tokens 未查指针本身，NULL 时 `.contents` 抛 ValueError；把 `bool(r.logits.logits)` 加进守卫
+- [x] #21 `wevisone_vl_rknn/scripts/rkllm_constrained_probe.py:321` — `n_tokens` 未赋值：`RKLLMTokenInput` 是 `{int32_t* input_ids; size_t n_tokens;}`，而上面 `memset` 已 ｜ commit（本次）｜ 核实属实：token 分支 memset 后 n_tokens=0，runtime 读 0 token=注入落空；注入恒 1 个 token，显式 `n_tokens=1`（与 #19 枚举错值同为 v1 生成器冻结真因）
+- [x] #22 `wevisone_vl_rknn/scripts/rkllm_constrained_probe.py:191` — `feed()` 与 `mask_illegal()` 的约束集不一致：`mask_illegal` 只在「坐标不足 4」时屏蔽闭合/EOS，对新开标签（`<box>`/`<poi ｜ commit（本次）｜ 核实属实：docstring 声明「坐标<4 前禁新标签」但 mask 让开标签落 return False，而 feed 无条件切标签；协议平铺非嵌套，mask 补「框内开新标签非法」，feed 补「未闭合遇新标签防御性忽略」。⚠️旁证既有隐患（不在本条范围）：force_box4 下 `<ref>text</ref>` 0坐标闭合会被 mask 误屏蔽（_closes 一律要求满4坐标），属 mask 策略设计未动
 
 ## 警告（120）
 
