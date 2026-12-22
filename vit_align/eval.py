@@ -28,8 +28,16 @@ def eval_attr(model, img, img_ids, pattern, device="cuda"):
         feats.append(d["feats"])
         ids.append(d["ids"])
         pos.append(d["entry_pos"].long())
+    # 校验改用 raise SystemExit（与 train.py 缓存校验风格一致）：assert 在 `python -O`
+    # 下被整体剥离，会拿错配缓存算出假指标。glob 零文件时 pos 为空 list、pos.max() 空张量
+    # 时都会崩，须分别拦。指标本身 id-based（q_ids=e["id"] 判相关），行序无关，故 pos 仅溯源。
+    if not pos:
+        raise SystemExit(f"{pattern} 未匹配到任何缓存文件，无可评测 query")
     pos = torch.cat(pos)
-    assert int(pos.max()) < img.shape[0], f"{pattern} entry_pos 越界，缓存与图像不匹配"
+    if pos.numel() == 0:
+        raise SystemExit(f"{pattern} 缓存为空（可生成 query 的条目为 0），无可评测 query")
+    if int(pos.max()) >= img.shape[0]:
+        raise SystemExit(f"{pattern} entry_pos 越界，缓存与图像不匹配")
     q = model.encode_text(torch.cat(feats).to(device))
     return recall_ap_from_emb(q, img, torch.cat(ids).to(device), img_ids)
 
