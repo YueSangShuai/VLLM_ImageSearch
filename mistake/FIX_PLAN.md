@@ -30,8 +30,8 @@
 - [x] #14 `wevisone_vl_rknn/scripts/deploy/run_cross_ab_loop.sh:26` — `pull` 到 `$OUT/board_steps` 这一行存在两个问题：1) `scp_pi.py` 是把远端文件放进 `dest` 目录（`args += [remote.. ｜ commit 33d7c7a ｜ mkdir -p $OUT/board_steps；OUT 本身早已 mkdir(评审第2点不实)
 - [x] #15 `wevisone_vl_rknn/scripts/deploy/run_fix_probe_board.sh:44` — 脚本末尾直接展开两个可能为空的数组，但只开了 `set -uo pipefail`（未开 `set -u` 的除外）：bash 在 `set -u`（即 `-o nounset`， ｜ commit cd3db6d ｜ ${TARGS[@]+"${TARGS[@]}"} 防空数组 set -u 炸
 - [x] #16 `wevisone_vl_rknn/scripts/dump_protocol_ids.py:35` — `tk.encode(t, add_special_tokens=False)` 对 `' '`、`','`、`'none'` 以及未注册为 special/added token ｜ commit d42ff27 ｜ dump 侧协议标签单 token 校验(违例 exit 1)+load_ids 回退显式告警
-- [ ] #17 `wevisone_vl_rknn/scripts/export_vision.sh:20` — `[ -e ... ] && mv ...` 在 `set -euo pipefail` 下会击穿脚本：当 `onnx/qwen3-vl_vision.onnx` 不存在（首次运行
-- [ ] #18 `wevisone_vl_rknn/scripts/inject_npu_embed_bf16.py:43` — `out` 的 key 是 `os.path.basename(f)[:2]`，只能正确覆盖两位编号（`04`、`12`）；而 `board_pull_npu_emb.sh` 拉回
+- [x] #17 `wevisone_vl_rknn/scripts/export_vision.sh:20` — `[ -e ... ] && mv ...` 在 `set -euo pipefail` 下会击穿脚本：当 `onnx/qwen3-vl_vision.onnx` 不存在（首次运行 ｜ commit 37655dd ｜ 核实为误报(set -e 对 && 列表非末命令豁免，实测)，仍按建议改显式 if
+- [x] #18 `wevisone_vl_rknn/scripts/inject_npu_embed_bf16.py:43` — `out` 的 key 是 `os.path.basename(f)[:2]`，只能正确覆盖两位编号（`04`、`12`）；而 `board_pull_npu_emb.sh` 拉回 ｜ commit 62e1dfc ｜ seen 集合检测 [:2] 冲突告警+结果数<图片数不再打干净 saved+补 makedirs(顺带 #118 根因)
 - [ ] #19 `wevisone_vl_rknn/scripts/rkllm_constrained_probe.py:320` — `input_type` 枚举值与 `rkllm.h` 定义不一致：`RKLLM_INPUT_PROMPT=0 / RKLLM_INPUT_TOKEN=1 / RKLLM_INPU
 - [ ] #20 `wevisone_vl_rknn/scripts/rkllm_constrained_probe.py:273` — `r.logits.logits` 是 `POINTER(c_float)`，当 runtime 回传 NULL 指针时（收尾步、或 GET_LOGITS 缓冲已释放的异常场景），
 - [ ] #21 `wevisone_vl_rknn/scripts/rkllm_constrained_probe.py:321` — `n_tokens` 未赋值：`RKLLMTokenInput` 是 `{int32_t* input_ids; size_t n_tokens;}`，而上面 `memset` 已
