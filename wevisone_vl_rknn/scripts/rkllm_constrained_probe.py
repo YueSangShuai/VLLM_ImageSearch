@@ -198,6 +198,9 @@ class Proto:
         # 标签内：
         if self._is_coord(tok):
             return self.coords >= self.min_coords   # 出满 4 个后禁第 5 个
+        if self._opens(tok):
+            return True                             # 协议平铺(<ref>…</ref><box>…</box>)非嵌套，
+            #                                       # 已有开标签时不得再开新标签（与 feed 口径一致）
         if self._closes(tok) or tok == self.id["eos"]:
             return self.coords < self.min_coords    # 没满 4 个禁闭合/EOS
         return False                               # 逗号、换行等自由
@@ -205,6 +208,8 @@ class Proto:
     def feed(self, tok):
         """提交实际发出的 token，更新状态。"""
         if self._opens(tok):
+            if self.open_tag is not None:
+                return  # 未闭合又冒新标签：mask 已判非法，防御性忽略，勿静默切标签污染 coords
             self.open_tag = next(k for k in ("box", "point", "ref")
                                  if self.id[k] == tok)
             self.coords = 0
@@ -276,7 +281,10 @@ class Runner:
             return 2
         if r.text:
             rec["text"] = r.text.decode("utf-8", "replace")
-        want_logits = (r.logits.vocab_size > 0 and r.logits.num_tokens > 0)
+        # logits 指针本身可能为 NULL（收尾步 / GET_LOGITS 缓冲已释放）；
+        # ctypes NULL 指针为假值，须先判否则下面 .contents 抛 ValueError。
+        want_logits = (bool(r.logits.logits) and r.logits.vocab_size > 0
+                       and r.logits.num_tokens > 0)
         if want_logits:
             import array
             n = r.logits.vocab_size
@@ -331,6 +339,7 @@ class Runner:
             tok_arr = (ctypes.c_int32 * 1)(chosen)
             inp.input_type = 1  # RKLLM_INPUT_TOKEN（rkllm.h: PROMPT=0/TOKEN=1/EMBED=2/MULTIMODAL=3）
             inp.token_input.input_ids = tok_arr
+            inp.token_input.n_tokens = 1  # memset 后须显式赋值，否则 runtime 读 0 token=注入落空
             keep = tok_arr
         else:
             txt = ctypes.c_char_p(self.id2text.get(chosen, "").encode())
