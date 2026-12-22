@@ -4,12 +4,21 @@
       真机验收在阶段 2。
 用法（conda rknn env）：python scripts/compare_vision_sim.py
 """
+import os
+import sys
 import numpy as np
 import onnxruntime as ort
 from rknn.api import RKNN
 
-DEMO = "/data/yuesang/LLM/FG-CLIP/web_vllm_rknn/rknn-llm/examples/multimodal_model_demo"
+# 仓库根自定位 + 环境变量覆盖（#187）：默认与 export_vision.sh 同侧的 demo 目录，
+# 换机器不再抛裸的 ONNX 加载错误。
+_HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEMO = os.environ.get("DEMO", os.path.join(
+    os.path.dirname(_HERE), "web_vllm_rknn", "rknn-llm",
+    "examples", "multimodal_model_demo"))
 ONNX = f"{DEMO}/onnx/wevisone_vl_vision.onnx"
+if not os.path.exists(ONNX):
+    raise SystemExit(f"缺 ONNX: {ONNX}（先跑 export_vision.sh，或用环境变量 DEMO=<demo 目录> 覆盖）")
 H = W = 448
 
 rng = np.random.default_rng(0)
@@ -32,7 +41,12 @@ rk.release_runtime()
 assert o_ref.shape == o_npu.shape, (o_ref.shape, o_npu.shape)
 d = np.abs(o_ref - o_npu)
 rel = d.max() / (np.abs(o_ref).max() + 1e-9)
-cos = (o_ref.ravel() @ o_npu.ravel()) / (np.linalg.norm(o_ref) * np.linalg.norm(o_npu))
+# #77：任一侧塌成全零时 cos 为 nan 却仍退出码 0，会被误读成「对拍通过」——显式 FAIL
+nrm = np.linalg.norm(o_ref) * np.linalg.norm(o_npu)
+if nrm < 1e-12:
+    sys.exit(f"FAIL: 输出塌缩 ref‖·‖={np.linalg.norm(o_ref):.3g} npu‖·‖={np.linalg.norm(o_npu):.3g}，"
+             f"cosine 无意义（dump 截断/量化塔退化？）")
+cos = (o_ref.ravel() @ o_npu.ravel()) / nrm
 print(f"shape        : {o_ref.shape}")
 print(f"max|Δ|       : {d.max():.5f}")
 print(f"max abs ref  : {np.abs(o_ref).max():.3f}   max abs npu: {np.abs(o_npu).max():.3f}")
