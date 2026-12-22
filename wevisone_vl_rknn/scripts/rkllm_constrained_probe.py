@@ -329,12 +329,12 @@ class Runner:
         keep = None
         if self.resume == "token":
             tok_arr = (ctypes.c_int32 * 1)(chosen)
-            inp.input_type = 2  # RKLLM_INPUT_TOKEN
+            inp.input_type = 1  # RKLLM_INPUT_TOKEN（rkllm.h: PROMPT=0/TOKEN=1/EMBED=2/MULTIMODAL=3）
             inp.token_input.input_ids = tok_arr
             keep = tok_arr
         else:
             txt = ctypes.c_char_p(self.id2text.get(chosen, "").encode())
-            inp.input_type = 1  # RKLLM_INPUT_PROMPT
+            inp.input_type = 0  # RKLLM_INPUT_PROMPT
             inp.prompt_input = txt
             keep = txt
         ip = RKLLMInferParam()
