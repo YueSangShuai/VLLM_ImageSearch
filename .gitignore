@@ -125,11 +125,21 @@ web_vllm_rknn/scripts/eval/w8a8_ab/images/
 # ============================================================
 # 追加（2026-12-21）：wevisone 模型/实验数据、attr 训练 json、reranker A/B 隐私数据
 # ============================================================
+# 注：gitignore 目录规则（以下划线结尾）覆盖整个子树，models/*compat457/ 等子目录
+#     及 data/ 下全部内容（含 datasets 公开样例、full_imgs 真实图、cross_ab GB 级 logits）
+#     均已随目录规则一并忽略；data/ 内公开样例的复现走 scripts/prepare_quant_data.sh。
+#     故下方 full_imgs 与 *.f32 仅为「日后若给 data/ 加 ! 白名单」时的第二道防线。
 /wevisone_vl_rknn/models/
 /wevisone_vl_rknn/artifacts/
 /wevisone_vl_rknn/onnx/
 /wevisone_vl_rknn/data/
+/wevisone_vl_rknn/data/full_imgs/
 /vit_align/data/json_mars_zh_attr/
+# 板端逐步 logits dump 产物（全词表 f32，单步数百 MB）：目录规则之外的全局兜底
+*.f32
 # txt/json 产物同属隐私（rr_ab_* 通配已含 .txt，勿放宽成单后缀规则）；需留档的汇总在此显式加白
 /structbert_npu/rkllm/rr_ab_*
 !/structbert_npu/rkllm/rr_ab_summary*.md
+# 注：rerank_prompts.txt / rerank_tokens.txt 是 make_prompts.py/make_tokens.py 的确定性
+#     合成样例产物（内容为硬编码构造用例、非真实线上规则），与 gecko/lfm baseline 同属
+#     「已跟踪基线」约定，故不忽略（对已跟踪文件加 ignore 是死配置）。
