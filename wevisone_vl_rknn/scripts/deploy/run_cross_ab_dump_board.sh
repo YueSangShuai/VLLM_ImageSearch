@@ -20,6 +20,9 @@ fi
 
 cd /home/web_vllm_rknn
 export LD_LIBRARY_PATH="$PWD/lib:${LD_LIBRARY_PATH:-}"
+# 先清同名残留：rkllm_run 失败时 probe 仍退出 0、不会落盘，若上一轮/上一次运行留有
+# 同名 step00${DUMP}.f32，下面成功性校验会被残留蒙过，交叉对拍静默拿陈旧 logits。
+rm -f "$OUT/mode2/step$(printf '%03d' "$DUMP").f32"
 python3 -u "$T/rkllm_logit_probe.py" \
   --model "$MODEL" \
   --emb "$T/probe_emb/${KEY}.f32" \
@@ -30,5 +33,12 @@ python3 -u "$T/rkllm_logit_probe.py" \
   --watch 152670,152672,152674,152675,152678,11 > "$LOG" 2>&1
 RC=$?
 echo "probe rc=$RC"
-ls -la "$OUT/step"*".f32" 2>/dev/null || echo "(no dump file)"
+ls -la "$OUT"/mode2/step*.f32 2>/dev/null || echo "(no dump file)"
+# rkllm_run 返回非 0 时回调一次都不执行、probe 仍退出 0——以产物存在性为准判成败，
+# 失败必须以非 0 退出，绝不能再打 DONE rc=0 骗过主机侧循环。
+F="$OUT/mode2/step$(printf '%03d' "$DUMP").f32"
+if [ "$RC" -ne 0 ] || [ ! -s "$F" ]; then
+  echo "FAIL dump step$DUMP 未落盘（probe rc=$RC, file=$F）"
+  exit 1
+fi
 echo "DONE rc=$RC"
