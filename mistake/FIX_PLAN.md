@@ -39,10 +39,10 @@
 
 ## 警告（120）
 
-- [ ] #23 `.gitignore:128` — [正确性/可维护性 medium] 三条目录级忽略会把脚本产物一并吞掉，且 `_compat457` 落在规则覆盖之外
-- [ ] #24 `.gitignore:131` — `run_cross_ab_loop.sh` 把板端产物拉回 `$HERE/../../data/cross_ab`（即 `wevisone_vl_rknn/data/cross_
-- [ ] #25 `.gitignore:128` — 与已确认的 `make_compat_dir.sh` 产出 `models/WeVisOne-VL-2B-compat457/` 不在 `/wevisone_vl_rknn/mod
-- [ ] #26 `.gitignore:126` — 本批忽略规则只挡住了 `.npy`（第 19 行全局）一类产物，图/文本类实验数据仍会入库：
+- [x] #23 `.gitignore:128` — [正确性/可维护性 medium] 三条目录级忽略会把脚本产物一并吞掉，且 `_compat457` 落在规则覆盖之外 ｜ commit（本次）｜ 不修(误报: `git check-ignore` 证 compat457/config.json 已被 `/wevisone_vl_rknn/models/` 覆盖——gitignore 尾斜杠目录规则覆盖整个子树，「前缀只匹配 models/ 本身」前提错误；onnx 中间产物在 $DEMO(web_vllm_rknn 已忽略)非本块职责)。仍采纳其注释建议：块内补一句「data/ 公开样例也随目录忽略、复现走 prepare_quant_data.sh」
+- [x] #24 `.gitignore:131` — `run_cross_ab_loop.sh` 把板端产物拉回 `$HERE/../../data/cross_ab`（即 `wevisone_vl_rknn/data/cross_ ｜ commit（本次）｜ 核实属实(cross_ab 数百 MB logits 目前只靠刚加的 /data/ 一条防线)。加全局 `*.f32` 兜底(无 .f32 被跟踪,安全)。**拒绝** review 的全局 `*.jsonl`：仓库已跟踪 5 个 baseline_*.jsonl，全局规则会误导后续新增基线、语义错误
+- [x] #25 `.gitignore:128` — 与已确认的 `make_compat_dir.sh` 产出 `models/WeVisOne-VL-2B-compat457/` 不在 `/wevisone_vl_rknn/mod ｜ commit（本次）｜ 不修(误报: grep 全仓 9 处 compat457 路径全部用连字符 `-compat457`，与 make_compat_dir.sh 一致，「三脚本用下划线 _compat457」前提错误；compat457 覆盖同 #23 已被 /models/ 覆盖)
+- [x] #26 `.gitignore:126` — 本批忽略规则只挡住了 `.npy`（第 19 行全局）一类产物，图/文本类实验数据仍会入库： ｜ commit（本次）｜ 核实：full_imgs/*.jpg 属真实帧但已被 /data/ 覆盖，按建议补 `/wevisone_vl_rknn/data/full_imgs/` 显式兜底(全局 *.f32 见 #24)。rerank_prompts/tokens.txt **不修(误报)**：make_prompts.py 内容硬编码合成用例(「穿黑色上衣的男人」构造样例)非真实线上规则，且属仓库既有「可再生基线」跟踪约定(同 gecko/lfm baseline)，对已跟踪文件加 ignore 是死配置
 - [ ] #27 `structbert_npu/rkllm/cmp_rr_ab.py:42` — `va` 是两个 rank 数组标准差的乘积
 - [ ] #28 `structbert_npu/rkllm/export_reranker_v2.py:69` — `json.dump(calib, open(ds, "w"), ...)` 未用 with，calib.json 是本变体激活量化的唯一校准输入；若写入未完成就进入 `llm.b
 - [ ] #29 `structbert_npu/rkllm/export_reranker_v2.py:54` — `seen_docs` 跨 query 累积，未在每个 query 迭代时重置
