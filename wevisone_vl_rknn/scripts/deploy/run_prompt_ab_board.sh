@@ -8,8 +8,14 @@ L="$T/prompt_ab.txt"
 # #87 同型：EXIT trap 兜底恢复服务 + 入口 bench 锁（此前只 flock -u 9 从未持有）
 exec 9>/tmp/bench_vlm_cpu.lock
 flock -n 9 || { echo "FAIL: bench 锁被占（另一板端 runner 在跑）"; exit 1; }
+NEED_SVC=0
 restore_svc() {
   flock -u 9 2>/dev/null || true
+  [ "$NEED_SVC" = 1 ] || return 0   # pkill 前的退出路径（如抢锁失败）不必拉服务
+  if pgrep -x bench_models >/dev/null; then
+    echo "WARN: 锁被占且 bench 仍在跑，线上服务交由该 runner 结束后拉起" >&2
+    return 0
+  fi
   bash /home/web_vllm_rknn/start_svc_board.sh \
     || echo "WARN: start_svc_board.sh 拉起失败，线上服务未恢复" >&2
 }
@@ -17,6 +23,7 @@ trap restore_svc EXIT
 
 : > "$L"
 pkill -x web_vllm_rknn || true
+NEED_SVC=1
 sleep 3
 cd /home/web_vllm_rknn || exit 1
 export LD_LIBRARY_PATH="$PWD/lib:${LD_LIBRARY_PATH:-}"

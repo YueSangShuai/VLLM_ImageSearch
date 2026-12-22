@@ -4,10 +4,32 @@ set -uo pipefail
 cd /home/web_vllm_rknn
 export LD_LIBRARY_PATH="$PWD/lib:${LD_LIBRARY_PATH:-}"
 L=/home/pi/wevisone_test/full_board.txt
+
+# #93：补入口锁 + EXIT 兜底恢复服务（旧结尾 flock -u 9 从未持锁）；
+# #192：nullglob + 动态分母（旧 glob 字面量会喂给 --image、/20 写死）。
+NEED_SVC=0
+restore_svc() {
+  flock -u 9 2>/dev/null || true
+  [ "$NEED_SVC" = 1 ] || return 0
+  if pgrep -x bench_models >/dev/null; then
+    echo "WARN: 锁被占且 bench 仍在跑，线上服务交由该 runner 结束后拉起" >&2
+    return 0
+  fi
+  bash /home/web_vllm_rknn/start_svc_board.sh \
+    || echo "WARN: start_svc_board.sh 拉起失败，线上服务未恢复" >&2
+}
+trap restore_svc EXIT
+
 : > "$L"
 pkill -x web_vllm_rknn || true
+NEED_SVC=1
 sleep 3
-for img in /home/pi/wevisone_test/full_imgs/*.jpg; do
+exec 9>/tmp/bench_vlm_cpu.lock
+flock -n 9 || { echo "another bench already running" >&2; exit 1; }
+shopt -s nullglob
+IMGS=(/home/pi/wevisone_test/full_imgs/*.jpg)
+[ ${#IMGS[@]} -gt 0 ] || { echo "full_imgs 下无 jpg，中止" >&2; exit 1; }
+for img in "${IMGS[@]}"; do
   VLM_MODEL_NAME=/home/pi/wevisone_test/wevisone_vl_vision_rk3588.rknn \
   VLM_MMPROJ_PATH=/home/pi/wevisone_test/wevisone-vl-2b_w8a8_rk3588.rkllm \
   VLM_IMG_START="<|vision_start|>" VLM_IMG_END="<|vision_end|>" VLM_IMG_CONTENT="<|image_pad|>" \
@@ -15,8 +37,9 @@ for img in /home/pi/wevisone_test/full_imgs/*.jpg; do
   VLM_DESCRIPTION_PROMPT="Detect all persons in the image and output their boxes." \
   ./bench_models --skip yolo,bge --image "$img" --iters 1 --warmup 0 --vlm-max-tokens 256 2>/dev/null \
   | grep 末次输出 | sed "s|^|[$(basename "$img" .jpg)] |" >> "$L"
-  echo "$(wc -l < "$L")/20"
+  echo "$(wc -l < "$L")/${#IMGS[@]}"
 done
-flock -u 9 2>/dev/null || true
-bash start_svc_board.sh
+NEED_SVC=0   # 下面显式拉起，避免 EXIT trap 重复启动
+bash /home/web_vllm_rknn/start_svc_board.sh \
+  || echo "WARN: start_svc_board.sh 拉起失败，线上服务未恢复" >&2
 echo DONE
