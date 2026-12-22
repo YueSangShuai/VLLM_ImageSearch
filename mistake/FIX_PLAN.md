@@ -50,9 +50,9 @@
 - ⛔ #31 `structbert_npu/rkllm/export_reranker_v2_hyb.py:54` — 与 export_reranker_v2.py 相同：`seen_docs` 跨所有 query 累积，band 0/1 中后续 query 的候选 doc 若已被先前 query ｜ 不动(同 #29 精度保护)
 - [x] #32 `structbert_npu/rkllm/gen_rr_ab.py:150` — 作为下游三处脚本（cmp_rr_ab.py / export_reranker_v2*.py / bge_cascade_check.py）的唯一基准产物，这里的 `json.du ｜ commit（本次）｜ 核实属实：rr_ab_host.json 半写→下游全链读到损坏 JSON；with+flush+fsync
 - [x] #33 `structbert_npu/rkllm/gen_rr_ab.py:117` — `maxlen` 已计算并打印，但未与下游 `max_context=512`（rerank_bench.cpp:47、export 脚本）做校验 ｜ commit（本次）｜ 核实属实(板端日志亦 max_context_limit:512)：maxlen>512 raise SystemExit，防带病基线
-- [ ] #34 `structbert_npu/scripts/bge_cascade_check.py:54` — 脚本注释声明“口径 = 线上 web_vllm_rknn/cpp”，但线上 text_embedder.cpp 的 tokenize() 在切词前对文本做了 `lower_cp`（
-- [ ] #35 `structbert_npu/scripts/bge_cascade_check.py:40` — `idx` 只与 "v2 w8a8" 取交集，但内层循环遍历整个 `board`
-- [ ] #36 `structbert_npu/scripts/bge_cascade_check.py:60` — `spos`（正例 BGE 分数数组）和 `len(pos)` 在 `pos` 为空时会分别触发 numpy `IndexError` 和 Python `ZeroDivision
+- [x] #34 `structbert_npu/scripts/bge_cascade_check.py:54` — 脚本注释声明“口径 = 线上 web_vllm_rknn/cpp”，但线上 text_embedder.cpp 的 tokenize() 在切词前对文本做了 `lower_cp`（ ｜ commit（本次）｜ 核实属实(印证 [[bge-st-do-lower-case]]：cpp:101 lower_cp + cpp:94 ST do_lower_case=true；本脚本 AutoTokenizer 不读 sentence_bert_config 故不 lower)：enc() 内 `[t.lower() for t in texts]` 对齐线上，离线校验脚本非线上/非导出，不在精度保护内
+- [x] #35 `structbert_npu/scripts/bge_cascade_check.py:40` — `idx` 只与 "v2 w8a8" 取交集，但内层循环遍历整个 `board` ｜ commit（本次）｜ 核实属实(第73行遍历全部 board.items()、第77行 w[i] 对 idx 取值，缺 key 变体 KeyError)：idx 改为与所有 board 变体求交
+- [x] #36 `structbert_npu/scripts/bge_cascade_check.py:60` — `spos`（正例 BGE 分数数组）和 `len(pos)` 在 `pos` 为空时会分别触发 numpy `IndexError` 和 Python `ZeroDivision ｜ commit（本次）｜ 核实属实(pos空→percentile空/除零, neg空→max空 ValueError)：pos/neg 任一侧空 raise SystemExit 硬失败
 - [ ] #37 `vit_align/data/attr_query.py:153` — `attr_query.py` 是本次新增的、直接决定训练样本与评测口径的“造数据”模块，但整个仓库没有任何单测（无 `tests/`、无 `*_test.py`），仅靠 12-1
 - [ ] #38 `vit_align/data/attr_query.py:76` — docstring 承诺「随机保留 >=keep_ratio 的正属性 + 子句乱序」，但实现里 `n = max(min_keep, round(len(pa)*keep_rat
 - [ ] #39 `vit_align/eval.py:31` — `entry_pos` 只是被收集并做了上界断言，从未参与任何对齐/重排：`recall_ap_from_emb(q, img, ids, img_ids)` 完全依赖缓存行序与 
