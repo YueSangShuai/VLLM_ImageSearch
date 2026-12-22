@@ -37,15 +37,27 @@ def main():
     board = {name: load_board(os.path.join(RKLLM, f))
              for name, f in [("v2 w8a8", "rr_ab_w8a8v2.txt"),
                              ("w16a16", "rr_ab_w16a16.txt")]}
-    idx = sorted(set(host) & set(board["v2 w8a8"]))
+    # idx 须是所有 board 变体的公共键：下方 `for name, w in board.items()` 会遍历全部变体并
+    # 用 idx 索引 w[i]，只与单个变体取交集会让其它缺 key 的变体 KeyError。改为与每个变体都取交。
+    idx = sorted(set(host).intersection(*[set(b) for b in board.values()])) if board else []
     pos = [i for i in idx if host[i]["P_bf16"] >= .5]
     neg = [i for i in idx if host[i]["P_bf16"] < .5]
+    # pos 空 → np.percentile(空) 报错 & miss/len(pos) 除零；neg 空 → max(空) ValueError。
+    # 任一侧为空则级联漏检/召回口径无意义，硬失败而非崩在半路。
+    if not pos or not neg:
+        raise SystemExit(f"idx={len(idx)} pos={len(pos)} neg={len(neg)}："
+                         "正/负例有一侧为空，无法计算级联漏检率，请检查输入配对")
 
     tok = AutoTokenizer.from_pretrained(MODEL)
     m = AutoModel.from_pretrained(MODEL, dtype=torch.float32).eval()
 
     def enc(texts):
-        e = tok(texts, padding=True, truncation=True, max_length=512,
+        # 口径对齐线上：text_embedder.cpp:101 逐码点 lower_cp（ASCII+全角拉丁，中文不受影响），
+        # 且 cpp:94 注明生产端 SentenceTransformer 读 sentence_bert_config.json 的 do_lower_case=true。
+        # 本脚本用的是 AutoTokenizer（不读 sentence_bert_config，故默认不 lower），必须显式补 lower，
+        # 否则本校验的 embedding 与线上分叉、初筛阈值失真。中文无大小写，str.lower() 与 lower_cp 对
+        # 行人描述这类「中文+ASCII 颜色词」内容等价。
+        e = tok([t.lower() for t in texts], padding=True, truncation=True, max_length=512,
                 return_tensors="pt")
         with torch.no_grad():
             h = m(**e).last_hidden_state
