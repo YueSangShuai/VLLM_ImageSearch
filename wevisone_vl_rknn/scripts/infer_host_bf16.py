@@ -43,6 +43,7 @@ def main():
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--imgdir", default=IMGDIR)
     ap.add_argument("--tag", default="", help="输出 json 后缀")
+    ap.add_argument("--prompt", default=PROMPT, help="覆盖默认 detection prompt（referring 对照用）")
     args = ap.parse_args()
 
     proc = Qwen3VLProcessor.from_pretrained(MODEL)
@@ -65,7 +66,7 @@ def main():
         # 与板端一致的 message 结构：图 + 文本
         msgs = [{"role": "user", "content": [
             {"type": "image", "image": img_r},
-            {"type": "text", "text": PROMPT}]}]
+            {"type": "text", "text": args.prompt}]}]
         text = proc.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False)
         inputs = proc(images=[img_r], text=[text], return_tensors="pt").to(model.device, torch.bfloat16)
         with torch.no_grad():

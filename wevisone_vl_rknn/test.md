@@ -112,3 +112,40 @@
   - 板盘/服务：w8a8 已重推回板（5.8G 可用 76%）；跑前服务已停（板重启过），跑完 `start_svc_board.sh` 拉回（pid 6598、HTTP 200、正常出帧）。
   - 补测 **板 fp16 vs 主机 fp16** 全量 logits 余弦（同帧 04、修标记后，`dump_bf16_full_logits.py` 加 `--dtype fp16` → `fp16_step*.f32`；`step000.f32` 曾被 w8a8 dump 顶掉已重 dump 补回）：step0-7 **mean 0.999943 / min 0.999575（step4）/ max 0.999999**，top32∩=32/32、KL≤0.0039、argmax 7/8 同（step4 `<153>` vs `<151>` 坐标邻位）；同 8 步对照：板 fp16 vs 主机 bf16 mean 0.999407 / min 0.997074，主机 fp16 vs bf16 mean 0.999613 / min 0.998724；w8a8 step0 vs 主机 fp16 cos=0.994308。→ 两边同为 fp16 权重时几乎重合（残差 = runtime 数值路径 + 板端视觉塔/emb 差异）。
   - 补测 **板 w8a8 vs 主机 fp16**（04 帧、修标记；板 w8a8 贪心序列 [152670,76651,152671,152672,151820,152285,151869,152421] 全步 dump `w8a8_step000-007.f32`；主机 `dump_bf16_full_logits.py` 加 `--prefix`，同 teacher 序列 dump `w8a8seq_fp16_step*.f32`/`w8a8seq_bf16_step*.f32`）：step0-7 余弦 **mean 0.993023 / min 0.986088（step5）/ max 0.999139**，step0(prefill)=0.994308，top32∩ 15~31/32、KL≤0.044、argmax 7/8 同（仅 step7 `<752>` vs `<750>` 坐标邻位）；同序列：主机 fp16 vs 主机 bf16 mean 0.999591，板 w8a8 vs 主机 bf16 mean 0.993296；对照板 fp16 vs 主机 fp16 mean 0.999943 → **主要差距源是 w8a8 量化（0.993 vs 0.99994）**；贪心文本 04 `<151><616><200><752>` vs fp16 `<153><616><200><744>`（协议/结构一致，坐标 ±2~8）。
+
+## 2026-12-22
+
+- **立项：行人布控 = 布控文本 → 返回匹配图像**，选定官方 benchmark 中的 Referring（RefCOCOg 形态）能力（Counting 暂缓）。功能定稿（用户）：
+  - **基础功能**：WeVisOne **逐张**处理图像做 referring 核验——布控文本 prompt 下出框（`<ref>…<box>` 四坐标）=命中返回，`<box>none</box>`=剔除。
+  - **复核功能（前端按钮可开关）**：WeVisOne 生成描述 → BGE 初筛 → reranker 复筛（Matcher 三段式搬到搜图侧，描述塔用 WeVisOne）。
+  - 规划全文落 `~/.claude/plans/humming-prancing-sprout.md`（已批准）。
+- 调研结论（线上 web_vllm_rknn/cpp 两条链路，本次不动 Matcher/stream_processor 告警链）：
+  - prompt 是进程级（`VLM_DESCRIPTION_PROMPT` config.cpp:99 启动读一次），`describe(img,prompt)` 本身 per-call（vlm_describer.cpp:171）；bench_models 无 `--prompt`，换 prompt=行内 env 换进程（run_prompt_ab2_board.sh 模式）。
+  - `/api/search`（BGE 文搜图，server.cpp:862）与 RTSP 布控（Matcher）互不相干；复核三段式参照 matcher.cpp:395-413（阈值/rerank/npuGate 用法现成）。
+  - 词表无数量 token、README 无 counting 模板（后续做 Counting 时走「数框」路线）。
+- **阶段 0 板端验证设计**（零代码改动，先行）：`scripts/deploy/run_referring_board.sh`（骨架照抄 ab2：pkill→行内 env bench_models→拉线上；镜像标记必须传真 token，见 12-21 条目）——full_imgs 20 全帧 × 两轮：R 轮 referring（文本 "a person"，P2 四坐标协议措辞+none 出口）、D 轮自然语言描述（复核管线前提：验 WeVisOne 描述是否可用，**最大不确定点**）。主机 `scripts/parse_referring.py`（复用 compare_bf16_w8a8_fp16.py 的 NUM 正则/切段）判三指标：**拒识 ≥13/15、命中 ≥4/5、截断 0**。
+- 阶段 1 C++（待阶段 0 达标后做）：WeVisOne 独立服务实例（与线上 ft-VLM 不能同机并存，单 NPU/8G）；`POST /api/refer {text, review}` 后台扫描任务（逐张，仿 Gallery 增量），出框=命中；review=true 时叠加 描述→BGE→rerank 三段过滤。风险：万张库全扫 ~7h/文本，只能离线任务化；full_imgs 正样本仅 5 张，正例结论面窄。
+- **marker 拼接事故 + bench 线真相轮（12-22 补录）**：当日 bench 各措辞轮（referring/v2/w/x/x20/fix5）全部用了 `LT=$(printf '<%s'); IMG="${LT}im_start>"` 拼 marker → 拼出 **`<im_start>`（漏 `|`）**，tokenizer 按普通文本切 → 各轮 `<point>` 截断/拒识丢失/措辞无效**全是假象，结论作废**。修法入册：bench runner 禁手拼 marker，一律 `eval "$(grep -m1 "A_START='" run_fix_probe_board.sh)"` 取真字面量（true5 起新脚本已内置）。fix5 里 `VLM_USE_INIT_SAMPLING=1` 系死参数（cpp 源码与板上 bench 二进制 strings 均无），后续勿用。
+- **真相轮 true5（官方 X1 句式 × 真 marker × w8a8）5/5 全干净**：`<ref>a person</ref><box>` 四坐标完整、零截断、多人正确拆框（02 三框/04 两框），坐标与 bf16 基线 ±20 内。N1 轮（X1+「If no instance matches, output <box>none</box>.」）格式同样干净（04 多出的第三框是 12-21 fp16 基线出现过的边缘目标，轮间抖动；00/02 空输出为 bench 偶发失败，复测通过，新脚本已带 stderr 落盘）。
+- **12 号翻案：不是空场景**。叠框人眼核验：12 有 1 人立柱旁，板端两轮坐标 (433,40,472,145) 一致 = **真命中**；此前「bf16 对 12 正确拒识 none」实为漏检当标准。full_imgs「15 空+5 人」集设定不可靠（00 实为两人、12 有人），阶段 0「拒识 ≥13/15」门槛须待真值重标后重算。计划：真 marker 全 20 轮（run_refer_x20true_board.sh）→ 叠框逐张真值重标 → 重出三指标。
+- **板端异常两起（观察中）**：① /home/pi/relaunch_test 整目录与 /home/pi/test_imgs 旧图被清理、新 alert 帧出现（疑与 /home/pi/delpic.log 相关清理任务有关，cron 未查完）；wevisone_test 产物无恙（模型双份+视觉塔均在，注意 /home/pi 顶层另有一份 fp16 4.1G）。② 查案中途板整机失联（ping 全丢、SSH refused），非本侧命令所致（只读 tail/grep）——恢复后先查 uptime/日志再跑 x20true。
+- **阶段 0 收官：x20true 全帧真相轮（真 marker × 官方 X1+none 句 × w8a8）20/20 格式全干净**：`<ref>…<box>` 四坐标、零截断、零词汤、零空输出（板R={hit:19,none:13:1}）。叠框人眼核验：02/09/11/15 多框=前台/门口真实人群+个别邻人重复框；12/16/19 框正；13 真空帧正确 none。**full_imgs 真值改判 19有人/1空**（「15空」系误标，本轮全部指标按此重算）。三指标判定：截断 0/20 ✓、拒识 1/1 ✓、命中 19/19 全真检 ✓ → **阶段 0 达标，可用 prompt 定稿：`Locate the instances that match the following description: {TEXT}. If no instance matches, output <box>none</box>.`**
+- **D 轮描述能力（desc5，config 同款 "Describe the pedestrian in the image."）**：3/5 干净英文长描述（00/02/04，含衣着/姿态/动向，可用）；12 号幻觉（人→"green sedan"）；18 号协议泄漏（描述套 `<ref>…</ref><box>` 带坐标）。**判「可用但不稳」，复核管线的价值恰在 BGE/rerank 分层兜住 1/5 级别的幻觉/泄漏**。⚠️ 新风险（计划外发现）：描述为**英文**、布控文本为**中文**，BGE-zh 初筛跨语种匹配未验证——阶段 1.2 前先做中英文描述↔布控文本 cos 实测，必要时描述 prompt 改中文措辞或换多语 embedding。
+- 板端备忘：板重启一次后线上服务不自启（本次靠 bench 脚本尾部 start_svc 拉回，SVC_UP 已确认）；`/home/pi/test_imgs`、`/home/pi/relaunch_test` 被板上清理任务清掉（delpic.log 相关，勿再依赖该目录存图）；`pgrep -f <脚本名>` 经 ssh 跑会自匹配 sshd 的 bash -c 命令行，判进程存活用 `pgrep -x` 或产物文件。
+- **复核管线前提被跨语种击穿（desc 轮追加实验）**：① 线上初筛塔=bge-small-zh-v1.5（config.cpp:114）。EN 描述 × 中文布控文本 cos 实测：0.43~0.49、4/5 top-1 排错、与无关项（0.28~0.35）几乎无 gap；同内容中译同语上限 0.55~0.69、4/5 排对 → **英描述→中布控直连不可用**。② 改中文描述 prompt（"请用中文描述图中行人的外貌与动作。"）板上实测**彻底退化**：5/5 出 referring 协议框、查询词被回显成 `<ref>行人的外貌与动作</ref>` 零信息标签——WeVisOne 把中文疑问句一律映射到 grounding 协议，措辞救不回。③ 根因：referring 主功能本身**无跨语种问题**（模型内部图文对齐、训练即跨模态；板端 19/19 真检已证），出问题的只是「描述→文本塔」这条复核旁路。候选路线（待用户定）：A=复核改用线上 qwen3vl-ft 中文描述塔，串行分时（WeVisOne 扫完 referring → 换 ft 产物重启只描述命中图 → BGE/rerank），单机可落地不并存；B=换跨语种 embedding（bge-m3 级）重导 onnx，改动线上初筛塔；C=一期只做 referring 基础功能，复核缓行。
+
+## 2026-12-22（下午·阶段 1 修订）
+
+- **用户裁决定案**：① 复核管线走路线 C（一期只做 referring，review=true 留 501 接口位）；② 阶段 1 用 **C++ 部署上板**，结构与功能直接抄 web_vllm_rknn/cpp；③ **只许改 wevisone_vl_rknn/**，web_vllm_rknn 只读。
+- **web_vllm_rknn 回滚完成**：前次会话遗留的 refer 半成品（config/main/server/server.h/CMakeLists/search.html 改动 + refer_service.{h,cpp} 未跟踪新文件，未编译未上板）全部退仓；参考实现与前端 UI patch 挪入 `cpp_ref/`。板上 `/home/web_vllm_rknn` 二进制仍是 11 月版（strings 无 api/refer），本就未污染。git status web_vllm_rknn 已 CLEAN。
+- 板端环境核实：Python 3.10/PIL 9.0.1/numpy 2.2.6（本 fork 用不上但记档）；线上服务端口 5003、q35 5004 → fork 用 **5010**；盘余 4.7G。Monitor 构造 eager 加载 YOLO+BGE、Reranker 空路径跳过、SEARCH_ENABLED 现成开关——fork 只需关自动监控。
+- **计划写入 PLAN.md**（fork 全树拷贝 + 7 处差分 + /home/pi/wevisone_refer 独立实例 + start/stop 互斥脚本 + x20true 基线 19/1/0 对账验收）。
+
+## 2026-12-22（傍晚·阶段 1 落地）
+
+- **fork 编译部署上板一次到位**：`wevisone_vl_rknn/cpp/`（web_vllm_rknn/cpp 全树拷贝+7 差分）交叉编译成功（ARM aarch64，qemu 依赖自检过；唯一编译错=本机 httplib `get_param_value` 无默认值重载，改单参调用）。产物精简推板 `/home/pi/wevisone_refer/`（仅二进制 1.6M+static 152K，tar 推送；lib/BGE/YOLO/vocab 全部 env 只读引用 `/home/web_vllm_rknn`，models 走 `WEB_VLLM_MODELS_DIR`）。板钟比主机慢 ~34 天（tar "future" 告警），增量 mtime 口径自洽不受影响。
+- **E2E 一次跑通即对齐基线**：`POST /api/refer {"text":"a person"}` 扫 full_imgs **20/20，hit 19 / none 1 / 截断 0**；与 x20true 逐图对账 **20/20 一致**（判定+框数+坐标±30 内，13=none 正确，02 七框等全同）。`/search` 页与 `/api/refer/texts` 均 200；结果落 `data/refer_results/a_person-<hash>.json`，url 字段 `/data/full_imgs/...` 拼接口径与 /api/search 同（/data 路由与线上同码，服务停止后无法复测 200，构造性通过）。
+- **抓到并修复 refer_service 继承性 bug**：任务自然跑完 `loop` 只置 `running_=false`，`th_` 仍 joinable；第二次 `POST /api/refer` 覆盖 `th_` → `~thread terminate`，**服务整机无残留地崩死**（板端二次 POST 实测复现）。修法：`start()` 在锁内 `if (th_.joinable()) th_.join()`。重编重推（md5 双向一致）后连跑两轮 POST：增量跳过秒回（done=20/20 不再推理）、双 POST 不再崩、verdicts 稳定 19/1。教训：cpp_ref 参考实现只做过单任务验证，「同文本重复 POST」是新路径。
+- **分时纪律脚本定型**（`scripts/deploy/{start,stop}_refer_board.sh`）：start=flock（fd 随 exec 由服务继承持锁 → 服务在跑期间 bench/重复 start 被拒，防双 rkllm）+ pkill 线上 + 真 marker 提取 + `env -i` 纯净拉起 + 就绪轮询（REFER_SVC_UP）；stop=pkill -f '[w]evisone_refer/...' 括号防自匹配 + start_svc 拉回 + SVC_UP 确认。本轮线上服务停了 ~25 分钟，已恢复（SVC_UP，5003）。
+- **web_vllm_rknn 全程 0 写入**：板上 `/home/web_vllm_rknn` 二进制/模型只读引用，主机仓 `git status` 干净。
+- 遗留/下一步：① 双 POST 修复版已验证但**图片 URL 线上 200 未在 refer 实例上实测**（下次启动窗口顺手验）；② 复核按钮=501 等路线定案；③ 正式图库接入只需改 `GALLERY_DIRS` + `data/` 软链（现指 full_imgs 验收集）。

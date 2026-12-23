@@ -1,0 +1,196 @@
+diff --git a/web_vllm_rknn/cpp/CMakeLists.txt b/web_vllm_rknn/cpp/CMakeLists.txt
+index 5d60c50..1132986 100644
+--- a/web_vllm_rknn/cpp/CMakeLists.txt
++++ b/web_vllm_rknn/cpp/CMakeLists.txt
+@@ -48,6 +48,7 @@ add_executable(web_vllm_rknn
+     src/stream_processor.cpp
+     src/monitor.cpp
+     src/image_embedder.cpp
++    src/refer_service.cpp
+     src/gallery.cpp
+     src/search_service.cpp
+     src/server.cpp
+diff --git a/web_vllm_rknn/cpp/static/search.html b/web_vllm_rknn/cpp/static/search.html
+index 0ae7e18..3b90967 100644
+--- a/web_vllm_rknn/cpp/static/search.html
++++ b/web_vllm_rknn/cpp/static/search.html
+@@ -42,6 +42,24 @@
+         }
+         #modal img { max-width: 92vw; max-height: 92vh; }
+         #errLine { color: #c0392b; margin-top: 0.6rem; font-size: 0.9rem; }
++        /* ===== 布控扫描（WeVisOne referring） ===== */
++        #referCard { display: none; }
++        #referBtn { background: #7c3aed; color: #fff; }
++        #referBtn:disabled { background: #c4b5d8; cursor: default; }
++        #referStatus { margin-top: 0.6rem; color: #475569; font-size: 0.88rem; }
++        .refer-texts { margin-top: 0.5rem; display: flex; gap: 0.4rem; flex-wrap: wrap; }
++        .refer-chip { padding: 3px 10px; border: 1px solid #cbd5e1; border-radius: 999px;
++                      font-size: 0.8rem; cursor: pointer; color: #334155; background: #f8fafc; }
++        .refer-chip:hover { border-color: #7c3aed; color: #7c3aed; }
++        .refer-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
++                      gap: 0.8rem; margin-top: 0.6rem; }
++        .ref-cell { border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; background: #000; }
++        .ref-wrap { position: relative; }
++        .ref-wrap img { width: 100%; display: block; aspect-ratio: 4/3; object-fit: contain; cursor: zoom-in; }
++        .ref-box { position: absolute; border: 2px solid #ef4444; box-sizing: border-box;
++                   pointer-events: none; }
++        .ref-label { padding: 4px 6px; color: #94a3b8; font-size: 0.72rem; white-space: nowrap;
++                     overflow: hidden; text-overflow: ellipsis; background: #0f172a; }
+     </style>
+ </head>
+ <body>
+@@ -75,6 +93,24 @@
+             <div id="resultInfo"></div>
+             <div class="img-grid" id="grid"></div>
+         </div>
++
++        <div class="card" id="referCard">
++            <div class="card-header"><h2>布控扫描（WeVisOne · 逐张核验）</h2></div>
++            <div class="search-bar">
++                <input type="text" id="refQuery" placeholder="布控文本（逐张扫描，出框=命中），如：a person"
++                       onkeydown="if(event.key==='Enter')doRefer()">
++                <button id="referBtn" onclick="doRefer()">开始扫描</button>
++            </div>
++            <div class="hint">逐张 referring 核验，单图约 3~5 秒；任务后台执行，可离开页面。
++                复核（描述→BGE→rerank）因描述塔跨语种问题暂缓，见 wevisone_vl_rknn/test.md 12-22。</div>
++            <div id="referStatus"></div>
++            <div class="refer-texts" id="refTexts"></div>
++        </div>
++
++        <div class="card" id="referResultCard" style="display:none">
++            <div id="refInfo"></div>
++            <div class="refer-grid" id="refGrid"></div>
++        </div>
+     </div>
+ 
+     <div id="modal" onclick="this.style.display='none'"><img id="modalImg" alt=""></div>
+@@ -166,6 +202,129 @@
+ 
+         refreshStatus();
+         setInterval(refreshStatus, 5000);
++
++        // ==================== 布控扫描（/api/refer） ====================
++        let referPollTimer = null, referKnown = false;
++
++        async function refreshRefer() {
++            let s;
++            try { s = await api("/api/refer/status"); } catch (e) { return; }
++            if (!s.ready) {
++                if (!referKnown) $("referCard").style.display = "none";
++                return;
++            }
++            referKnown = true;
++            $("referCard").style.display = "";
++            const line = $("referStatus");
++            if (s.running) {
++                $("referBtn").disabled = true;
++                line.textContent = `扫描中：「${s.text}」 ${s.done}/${s.total}`;
++                if (!referPollTimer) referPollTimer = setInterval(refreshRefer, 2000);
++            } else {
++                $("referBtn").disabled = false;
++                const c = s.counts || {};
++                line.textContent = s.text
++                    ? `上次任务「${s.text}」：${s.total} 张 · 命中 ${c.hit || 0} · 拒识 ${c.none || 0}`
++                        + (c.truncated ? ` · 截断 ${c.truncated}` : "")
++                        + (c.error ? ` · 失败 ${c.error}` : "")
++                    : "待命：输入布控文本开始逐张扫描";
++                if (referPollTimer) {
++                    clearInterval(referPollTimer); referPollTimer = null;
++                    loadReferResults(s.text);   // 刚跑完 → 自动出结果
++                }
++            }
++        }
++
++        async function refreshReferTexts() {
++            try {
++                const d = await api("/api/refer/texts");
++                const box = $("refTexts");
++                box.innerHTML = "";
++                for (const t of (d.texts || []).slice(0, 10)) {
++                    if (!t.text) continue;
++                    const chip = document.createElement("span");
++                    chip.className = "refer-chip";
++                    chip.textContent = `${t.text}（${t.hits}/${t.total}）`;
++                    chip.title = "查看该布控文本的历史扫描结果";
++                    chip.onclick = () => { $("refQuery").value = t.text; loadReferResults(t.text); };
++                    box.appendChild(chip);
++                }
++            } catch (e) { /* 旧后端无此路由 */ }
++        }
++
++        async function doRefer() {
++            const text = $("refQuery").value.trim();
++            if (!text) { $("referStatus").textContent = "请输入布控文本"; return; }
++            $("referBtn").disabled = true;
++            const d = await api("/api/refer", {
++                method: "POST",
++                headers: { "Content-Type": "application/json" },
++                body: JSON.stringify({ text: text })
++            }).catch(e => ({ success: false, error: "请求失败: " + e }));
++            if (!d.success) {
++                $("referStatus").textContent = d.error || "启动失败";
++                $("referBtn").disabled = false;
++                return;
++            }
++            referPollTimer = referPollTimer || setInterval(refreshRefer, 2000);
++            refreshRefer();
++        }
++
++        // object-fit:contain 的黑边要扣掉：按图片实际渲染矩形摆放 0~1000 归一化框
++        function positionRefBoxes(wrap) {
++            wrap.querySelectorAll(".ref-box").forEach(n => n.remove());
++            const img = wrap.querySelector("img");
++            const boxes = JSON.parse(wrap.dataset.boxes || "[]");
++            if (!img || !img.naturalWidth || !boxes.length) return;
++            const cw = wrap.clientWidth, ch = wrap.clientHeight;
++            const scale = Math.min(cw / img.naturalWidth, ch / img.naturalHeight);
++            const dw = img.naturalWidth * scale, dh = img.naturalHeight * scale;
++            const ox = (cw - dw) / 2, oy = (ch - dh) / 2;
++            for (const b of boxes) {
++                if (!Array.isArray(b) || b.length !== 4) continue;
++                const el = document.createElement("span");
++                el.className = "ref-box";
++                el.style.left = ox + b[0] / 1000 * dw + "px";
++                el.style.top = oy + b[1] / 1000 * dh + "px";
++                el.style.width = Math.max((b[2] - b[0]) / 1000 * dw, 3) + "px";
++                el.style.height = Math.max((b[3] - b[1]) / 1000 * dh, 3) + "px";
++                wrap.appendChild(el);
++            }
++        }
++
++        async function loadReferResults(text) {
++            const d = await api("/api/refer/results?text=" + encodeURIComponent(text || ""));
++            if (!d.success) return;
++            const grid = $("refGrid");
++            grid.innerHTML = "";
++            const hits = d.hits || [];
++            $("referResultCard").style.display = hits.length ? "" : "none";
++            $("refInfo").textContent =
++                `布控「${d.text}」：${hits.length} 张命中（红框 = WeVisOne referring 出框坐标）`;
++            for (const h of hits) {
++                const cell = document.createElement("div");
++                cell.className = "ref-cell";
++                const wrap = document.createElement("div");
++                wrap.className = "ref-wrap";
++                wrap.dataset.boxes = JSON.stringify(h.boxes || []);
++                const img = document.createElement("img");
++                img.src = h.url; img.loading = "lazy"; img.title = h.file;
++                img.onclick = () => { $("modalImg").src = h.url; $("modal").style.display = "flex"; };
++                img.onload = () => positionRefBoxes(wrap);
++                wrap.appendChild(img);
++                positionRefBoxes(wrap);   // 缓存图可能已同步加载完
++                const label = document.createElement("div");
++                label.className = "ref-label";
++                label.textContent = h.file;
++                cell.appendChild(wrap);
++                cell.appendChild(label);
++                grid.appendChild(cell);
++            }
++        }
++
++        refreshRefer();
++        refreshReferTexts();
++        setInterval(() => { if (!referPollTimer) refreshRefer(); }, 8000);
+     </script>
+ </body>
+ </html>

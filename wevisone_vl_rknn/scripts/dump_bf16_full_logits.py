@@ -82,8 +82,12 @@ for s, nxt in enumerate(TEACHER):
         seen = ids[0].unique()
         sel = logits[seen]
         logits[seen] = torch.where(sel > 0, sel / a.penalty, sel * a.penalty)
+    # #99：先写 .part 再 rename——中途异常不再留下与 meta 不同代的半截 .f32
+    #（下游 compare_cross_logits 的形状校验挡不住「同词表、值截尾」的截断）。
     p = os.path.join(OUT, f"{PREF}_step{s:03d}{SUF}.f32")
-    logits.cpu().numpy().astype(np.float32).tofile(p)
+    tmp = p + ".part"
+    logits.cpu().numpy().astype(np.float32).tofile(tmp)
+    os.replace(tmp, p)
     meta["steps"].append({"step": s, "teacher_id": nxt,
                           "teacher_tok": proc.tokenizer.convert_ids_to_tokens(nxt),
                           "argmax_id": int(logits.argmax()),
@@ -92,6 +96,9 @@ for s, nxt in enumerate(TEACHER):
           flush=True)
     ids = torch.cat([ids, torch.tensor([[nxt]], device=ids.device)], dim=1)
 
-json.dump(meta, open(os.path.join(OUT, f"{PREF}_meta{SUF}.json"), "w"),
-          ensure_ascii=False, indent=1)
+# #99：with + flush + fsync：meta 与 .f32 必须同代，半写 meta 会把后续余弦对表带假
+with open(os.path.join(OUT, f"{PREF}_meta{SUF}.json"), "w", encoding="utf-8") as fp:
+    json.dump(meta, fp, ensure_ascii=False, indent=1)
+    fp.flush()
+    os.fsync(fp.fileno())
 print("saved", OUT)

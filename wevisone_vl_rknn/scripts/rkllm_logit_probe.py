@@ -29,6 +29,7 @@ import sys
 LIB = "librkllmrt.so"  # 依赖 LD_LIBRARY_PATH=/home/web_vllm_rknn/lib
 N_TOK, N_OUT, EMB = 196, 4, 2048
 PROMPT_TEXT = "Detect all persons in the image and output their boxes."
+SAMP_STRUCT = 0  # 0=NULL(默认) 1=bench 同款 struct(top_p=0) 2=修正版(top_p=1.0)
 
 # 2026-12-18 实验 A/B：镜像标记默认留旧值（" vision_start" 文本串 → [11129,4906]），
 # 新命令行参数可传 HF 真特殊 token（<|vision_start|> → 151652 等）。
@@ -252,6 +253,24 @@ def run_mode(model, emb_buf, outdir, mode, max_new):
     ip.keep_history = 0
     ip.max_new_tokens = max_new
 
+    if SAMP_STRUCT:
+        # 复刻 vlm_describer.cpp:218-221 的 per-run sampling struct（零初始化 → top_p=0!）
+        # 1=bench 同款(top_p=0)，2=修正版(top_p=1.0)——验证 rkllm 对 top_p=0 的字面解释
+        class RKLLMSamplingParam(ctypes.Structure):
+            _fields_ = [("top_k", ctypes.c_int32), ("top_p", ctypes.c_float),
+                        ("temperature", ctypes.c_float), ("repeat_penalty", ctypes.c_float),
+                        ("frequency_penalty", ctypes.c_float), ("presence_penalty", ctypes.c_float),
+                        ("mirostat", ctypes.c_int32), ("mirostat_tau", ctypes.c_float),
+                        ("mirostat_eta", ctypes.c_float)]
+        samp = RKLLMSamplingParam()
+        ctypes.memset(ctypes.byref(samp), 0, ctypes.sizeof(samp))
+        samp.top_k = 1
+        samp.temperature = 0.0
+        samp.repeat_penalty = 1.2
+        if SAMP_STRUCT == 2:
+            samp.top_p = 1.0
+        ip.sampling_params = ctypes.cast(ctypes.byref(samp), ctypes.c_void_p)
+
     lib.rkllm_run.argtypes = [ctypes.c_void_p, ctypes.POINTER(RKLLMInput),
                               ctypes.POINTER(RKLLMInferParam), ctypes.c_void_p]
     lib.rkllm_run.restype = ctypes.c_int
@@ -262,7 +281,7 @@ def run_mode(model, emb_buf, outdir, mode, max_new):
 
 
 def main():
-    global IMG_START, IMG_END, IMG_CONTENT, CHAT_TEMPLATE
+    global IMG_START, IMG_END, IMG_CONTENT, CHAT_TEMPLATE, SAMP_STRUCT, PROMPT_TEXT
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="/home/pi/wevisone_test/wevisone-vl-2b_w8a8_rk3588.rkllm")
     ap.add_argument("--emb", required=True)
@@ -277,8 +296,14 @@ def main():
     ap.add_argument("--tmpl-sys", default=None, help="实验 A：rkllm_set_chat_template system_prompt")
     ap.add_argument("--tmpl-pre", default=None, help="实验 A：rkllm_set_chat_template prompt_prefix")
     ap.add_argument("--tmpl-post", default=None, help="实验 A：rkllm_set_chat_template prompt_postfix")
+    ap.add_argument("--prompt", default=None, help="覆盖 PROMPT_TEXT")
+    ap.add_argument("--samp-struct", type=int, default=0, choices=[0, 1, 2],
+                    help="per-run sampling struct: 0=NULL 1=bench同款top_p=0 2=修正top_p=1")
     a = ap.parse_args()
     IMG_START, IMG_END, IMG_CONTENT = a.img_start, a.img_end, a.img_content
+    SAMP_STRUCT = a.samp_struct
+    if a.prompt:
+        PROMPT_TEXT = a.prompt
     if a.tmpl_sys is not None or a.tmpl_pre is not None or a.tmpl_post is not None:
         CHAT_TEMPLATE = (a.tmpl_sys or "", a.tmpl_pre or "", a.tmpl_post or "")
     DUMP_STEPS.update(int(x) for x in a.dump_steps.split(",") if x.strip())

@@ -63,6 +63,14 @@ def main():
     rc = L.rknn_init(ctypes.byref(ctx), buf, u32(len(blob)), u32(0), None)
     assert rc == 0, f"rknn_init {rc}"
 
+    # 可选第 5 参 core mask（rknn_api.h 枚举：0=AUTO, 7=CORE_0_1_2=bench 进程内同款）。
+    # 多核 fp16 累加顺序不同 → emb 数值差异，测 bench vs 探针协议分叉是否与核数有关。
+    if len(sys.argv) > 5:
+        mask = int(sys.argv[5])
+        if mask:
+            rc = L.rknn_set_core_mask(ctx, ctypes.c_int(mask))
+            assert rc == 0, f"rknn_set_core_mask {rc}"
+
     outs = None   # try/finally 里判空释放：init 成功后任一路径都要清 ctx/输出缓冲（#177）
     try:
         io = InOutNum()
