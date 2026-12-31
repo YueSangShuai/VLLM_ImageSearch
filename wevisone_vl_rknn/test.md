@@ -149,3 +149,19 @@
 - **分时纪律脚本定型**（`scripts/deploy/{start,stop}_refer_board.sh`）：start=flock（fd 随 exec 由服务继承持锁 → 服务在跑期间 bench/重复 start 被拒，防双 rkllm）+ pkill 线上 + 真 marker 提取 + `env -i` 纯净拉起 + 就绪轮询（REFER_SVC_UP）；stop=pkill -f '[w]evisone_refer/...' 括号防自匹配 + start_svc 拉回 + SVC_UP 确认。本轮线上服务停了 ~25 分钟，已恢复（SVC_UP，5003）。
 - **web_vllm_rknn 全程 0 写入**：板上 `/home/web_vllm_rknn` 二进制/模型只读引用，主机仓 `git status` 干净。
 - 遗留/下一步：① 双 POST 修复版已验证但**图片 URL 线上 200 未在 refer 实例上实测**（下次启动窗口顺手验）；② 复核按钮=501 等路线定案；③ 正式图库接入只需改 `GALLERY_DIRS` + `data/` 软链（现指 full_imgs 验收集）。
+- **refer 实例设备管理直连线上设备表（差分⑧）**：5010 设备页原本读自己 data 目录（空表）。json_store.cpp 加 env `WEB_VLLM_DEVICES_FILE` 覆盖 devices_file，start_refer_board.sh 指 `/home/web_vllm_rknn/data/devices.json`；分时互斥下同文件读写安全，不用 symlink（save_json_atomic 是 rename，首写即断链）。重编重推（md5 1c111014… 双向一致），复测 5010 `/api/devices` 6 台与线上文件逐台一致。
+- **规则级核验开关（差分⑨）**：算法布控弹窗每条规则加「开启核验」开关（字段 `review_enabled`，默认关=存量零变化）；开启才解锁 BGE 正样本阈值与 Reranker 二次筛阈值，关闭强制 rerank=0（前端置灰 + server `normalizeRuleReview` 在 POST/PUT /api/tasks 兜底）。refer_service：`start()` 按布控文本查规则（规则名/正样本文本任一行 == 文本 且 enabled+review_enabled），命中图再走 描述→BGE cos(≥规则 threshold)→(rerank_threshold>0 时)Reranker(过 npuGate，p<0 故障放行)，语义照 matcher.cpp:395-413；不过关 verdict 降 `review_rejected`（框保留），核验自身异常记 review_error 不改判；status/结果文件回显 review 配置留痕。`/api/refer` review:true 改规则驱动（无对应规则→400 指路）。start 脚本加 `RERANKER_MODEL_PATH`（借线上 qwen3-reranker-0.6b_w8a8v2）。BGE 输入=WeVisOne 英文描述 × 表单正样本（示例即英文，同语种）；中文正样本 cos 表现待实测。
+- **板上端到端验证（规则「a person」BGE 0.3 + Rerank 0.5，full_imgs 20 张）**：20/20 跑通 `hit:9 / none:1 / review_rejected:10`；`/api/refer` 响应回显命中规则，status/结果文件带 rule_name+阈值留痕，逐图落 `desc/bge_score/rerank_score`，none 图不进核验。分数分布：BGE(EN 描述×"a person") 0.37~0.54（阈值 0.3 一未杀，全由 Reranker 杀）；rerank 明显双峰（过 0.51~0.99 / 杀 0.03~0.49）。**误杀来源=描述质量非机制**：描述 prompt 在 WeVisOne 上会协议泄漏（02/08 描述开头是 `<ref>…</ref>` 残片）与漏人（12/14/15/18 描述通篇讲走廊不提人）→ reranker 判不匹配；00/06 是 0.46~0.47 贴线杀。阈值定标需按真实图库描述分布调（0.5 偏严）。坑：结果按 mtime 增量跳过，改规则阈值后重扫同一文本须先删 `data/refer_results/<文本名>.json` 才会重核验。推送坑：一次 scp 曾推到旧中间产物（板端 review_rejected 字符串在但 md5 不符），**推完必核 md5**。
+- **中文提示词主机 bf16 实验（12-23，fixed448 同板端预处理，full_imgs 20 帧/描述 5 帧）**：
+  - **中文 referring ✅ 模型级可用**：英文 X1 模板×中文布控文本（「一个人」）与**全中文模板**（「定位图中符合以下描述的目标：…输出 <box>none</box>。」）均 20/20 四坐标干净出框、零截断；两中文式之间框数差异 6/20（多人拆框抖动+13 空帧 bf16 固有幻觉，与 EN bf16 同性质，非中文特有）。→ **布控文本可直接用中文**，主扫描不限语言。
+  - **中文描述 ❌ 模型级退化**：陈述句「描述图中行人的外貌与动作。」bf16 主机 5/5 全协议回显 `<ref>行人的外貌与动作</ref><box>`——与板端 12-22 疑问句轮 5/5 同款 → **不是板端栈、不是措辞，WeVisOne 中文输入一律映射 grounding 协议**，中文描述死路。
+  - **英文描述→bge-small-zh 也判死（新增负例）**：默认 EN 描述 prompt 5/5 产出**场景泛描述长文**（"The scene shows marble flooring..."），bge-zh cos 判别测试中正确目标正样本 5/5 帧全输、**负例句「空场景没有人」5/5 帧反而最高（0.55~0.62）**；EN×EN 与 EN×ZH 均无区分度。核验链卡点从「跨语种」修正为「WeVisOne 描述内容形态与任何文本塔都不配」。将来要核验走 A 路线（线上 qwen3vl-ft 中文描述塔分时）。
+  - 配置落地：种子规则全中文为主（一个人/穿深色衣服的人/携带背包的人 + 英文对照），review_enabled 暂全关（note 注明证据）；start 脚本不配中文 VLM_DESCRIPTION_PROMPT（避免误开核验产垃圾）。
+
+## 2026-12-28
+
+- **官网核实（Tencent/WeVisOne-VL，curl raw 拉 README + wevisone_vl/prompts.py）**：
+  - 官方任务表 = detection/referring/point/count_box/count_point/segmentation/matting/ocr/ocr_grounding（+visual_prompt/freeform），**无描述任务**；架构节 "Every task is written as structured text"（`<0>`~`<1000>` + `<OBJ>` + None 拒识）。→ 「中文描述死路」定性升级：**模型设计边界，非 bug 非栈问题**。
+  - `prompts.py` 官方 referring 模板 = `Locate the instances that match the following description: {phrase}`，**与我方定稿 prompt 逐字一致**；全部官方模板纯英文，评测集全英文（RefCOCOg/Ref-L4/PR-Bench…），**中文 query 官方零背书**。→ 建议组合维持：英文 X1 模板 + 中文布控文本（唯一贴官方分布且经我方 bf16 20/20 实测）；板端 w8a8 中文轮仍待补。
+  - 官方拒识卖点 WeRef-Bench Rej 96.4%，与 `<box>none</box>` 出口对应，无需改。
+  - **新线索**：2026-11 官方开源 SFT/RL 训练代码（`training/`，Apache 2.0）→ 复核旁路多一条路线 D：自训把「中文描述」当新任务 SFT 进 WeVisOne（替代分时借 qwen3vl-ft 的路线 A）；代价 = 训完需重走视觉塔 ONNX→RKNN + RKLLM 全链。缓行备忘。

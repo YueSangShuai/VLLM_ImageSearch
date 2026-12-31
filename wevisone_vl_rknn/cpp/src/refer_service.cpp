@@ -1,6 +1,7 @@
 #include "refer_service.h"
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -11,6 +12,8 @@
 #include <regex>
 #include <sstream>
 #include <stdexcept>
+
+#include "json_store.h"
 
 using json = nlohmann::json;
 
@@ -125,10 +128,53 @@ std::string safeName(const std::string & text) {
     return out + "-" + hash.str() + ".json";
 }
 
+double round4(double v) { return std::round(v * 10000.0) / 10000.0; }
+
+std::string trimStr(const std::string & s) {
+    size_t b = s.find_first_not_of(" \t\r\n");
+    if (b == std::string::npos) return "";
+    size_t e = s.find_last_not_of(" \t\r\n");
+    return s.substr(b, e - b + 1);
+}
+
 }  // namespace
 
-ReferService::ReferService(VlmDescriber * describer, const Config & cfg)
-    : describer_(describer), cfg_(cfg) {}
+json ReferService::findReviewRule(const std::string & text) const {
+    // 规则=算法布控页 tasks[].rules[]。命中口径（精确串比，trim 后）：
+    // 规则名 == 布控文本，或正样本文本任一行 == 布控文本。
+    // review_enabled 未设视为 false（核验是 opt-in，存量规则零变化）。
+    for (auto & task : load_json_array(g_paths->tasks_file)) {
+        if (!task.is_object() || !task.contains("rules") || !task["rules"].is_array())
+            continue;
+        for (auto & rule : task["rules"]) {
+            if (!rule.is_object()) continue;
+            if (rule.value("enabled", true) == false) continue;
+            if (rule.value("review_enabled", false) != true) continue;
+            bool matched = trimStr(rule.value("name", "")) == trimStr(text);
+            json pos = rule.contains("positive") ? rule["positive"] : json::array();
+            if (!matched && pos.is_array())
+                for (auto & p : pos)
+                    if (p.is_string() && trimStr(p.get<std::string>()) == trimStr(text))
+                        { matched = true; break; }
+            if (!matched) continue;
+            json out;
+            out["rule_name"] = rule.value("name", "");
+            out["task_name"] = task.value("name", "");
+            out["threshold"] = rule.contains("threshold") && rule["threshold"].is_number()
+                                   ? rule["threshold"].get<double>() : 0.5;
+            out["rerank_threshold"] =
+                rule.contains("rerank_threshold") && rule["rerank_threshold"].is_number()
+                    ? rule["rerank_threshold"].get<double>() : 0.0;
+            out["positive"] = pos.is_array() ? pos : json::array();
+            return out;
+        }
+    }
+    return json();
+}
+
+ReferService::ReferService(VlmDescriber * describer, TextEmbedder * embedder,
+                           Reranker * reranker, const Config & cfg)
+    : describer_(describer), embedder_(embedder), reranker_(reranker), cfg_(cfg) {}
 
 ReferService::~ReferService() { stop(); }
 
@@ -157,6 +203,7 @@ void ReferService::saveResultsLocked() const {
     j["text"] = text_;
     j["prompt_template"] = cfg_.refer_prompt;
     j["updated_ms"] = now_ms();
+    if (!review_.is_null()) j["review"] = review_;   // 核验配置留痕（规则名/阈值）
     j["files"] = results_;
     std::string tmp = results_path_ + ".tmp";
     {
@@ -168,11 +215,38 @@ void ReferService::saveResultsLocked() const {
 }
 
 bool ReferService::start(const std::string & text) {
+    // 核验配置按文本查规则（tasks.json）。正样本编码（ONNX CPU，短文本毫秒级）
+    // 放锁外；查不到规则/无正样本 → 不核验，行为与旧版一致。
+    json review = findReviewRule(text);
+    std::vector<float> pos_emb;
+    std::vector<std::string> positives;
+    size_t pos_dim = 0;
+    double bge_thr = 0.5, rerank_thr = 0;
+    if (!review.is_null() && embedder_) {
+        if (review.contains("positive") && review["positive"].is_array())
+            for (auto & p : review["positive"])
+                if (p.is_string() && !trimStr(p.get<std::string>()).empty())
+                    positives.push_back(p.get<std::string>());
+        if (positives.empty()) {
+            review = json();
+        } else {
+            pos_emb = embedder_->encode(positives);
+            pos_dim = (size_t)embedder_->dim();
+            bge_thr = review.value("threshold", 0.5);
+            rerank_thr = review.value("rerank_threshold", 0.0);
+        }
+    }
     std::lock_guard<std::mutex> lk(mu_);
     if (running_.load()) return false;
     // 上一任务自然跑完后 loop 只置 running_=false，th_ 仍 joinable；
     // 此时直接覆盖 th_ 会触发 ~thread terminate（板上二次 POST 实测复现）。
     if (th_.joinable()) th_.join();
+    review_ = std::move(review);
+    review_pos_emb_ = std::move(pos_emb);
+    review_positives_ = std::move(positives);
+    review_pos_dim_ = pos_dim;
+    review_bge_thr_ = bge_thr;
+    review_rerank_thr_ = rerank_thr;
     text_ = text;
     loadResultsLocked(text);
     done_ = 0;
@@ -212,6 +286,19 @@ void ReferService::loop(std::string text) {
         total_ = (int)files.size();
     }
 
+    // 核验上下文快照（start 已按文本查规则并编码正样本；循环内少持锁）
+    bool review_on = false;
+    double bge_thr = 0.5, rerank_thr = 0;
+    std::vector<float> pos_emb;
+    std::vector<std::string> positives;
+    size_t pos_dim = 0;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        review_on = !review_.is_null();
+        bge_thr = review_bge_thr_; rerank_thr = review_rerank_thr_;
+        pos_emb = review_pos_emb_; pos_dim = review_pos_dim_; positives = review_positives_;
+    }
+
     int since_save = 0;
     for (auto & [rel, abs] : files) {
         if (stop_.load() || !running_.load()) break;
@@ -227,6 +314,7 @@ void ReferService::loop(std::string text) {
 
         ReferVerdict v;
         std::string out;
+        json rv;                       // 核验字段（描述/BGE/rerank），并入 entry
         try {
             std::ifstream f(abs, std::ios::binary);
             if (!f) throw std::runtime_error("read fail");
@@ -245,6 +333,47 @@ void ReferService::loop(std::string text) {
             out = describer_->describe(img, prompt, cfg_.refer_max_new_tokens,
                                        cfg_.vlm_temperature, cfg_.vlm_repetition_penalty);
             v = parseRefer(out);
+
+            // 核验（review）：开启后命中图再走 描述→BGE 初筛→(阈值>0 时)Reranker 复筛，
+            // 语义/放行策略照 matcher.cpp:395-413（rerank p<0 故障放行；核验自身异常
+            // 不改判，只记 review_error）。不过关 → verdict 降为 review_rejected（框保留）。
+            if (v.kind == "hit" && review_on && pos_dim && !pos_emb.empty()) {
+                rv["review"] = "pending";
+                try {
+                    std::string desc = describer_->describe(
+                        img, cfg_.description_prompt, cfg_.vlm_max_new_tokens,
+                        cfg_.vlm_temperature, cfg_.vlm_repetition_penalty);
+                    rv["desc"] = desc.size() > 240 ? desc.substr(0, 240) : desc;
+                    std::vector<float> dv = embedder_->encode_one(desc);
+                    double best = -1e30;
+                    size_t best_r = 0, rows = pos_emb.size() / pos_dim;
+                    size_t n = std::min(pos_dim, dv.size());
+                    for (size_t r = 0; r < rows; r++) {
+                        const float * row = pos_emb.data() + r * pos_dim;
+                        double s = 0;
+                        for (size_t k = 0; k < n; k++) s += row[k] * dv[k];
+                        if (s > best) { best = s; best_r = r; }
+                    }
+                    rv["bge_score"] = round4(best);
+                    rv["bge_threshold"] = bge_thr;
+                    bool pass = best >= bge_thr;
+                    if (pass && rerank_thr > 0 && reranker_ && reranker_->ok() &&
+                        best_r < positives.size()) {
+                        std::lock_guard<std::mutex> npu_lk(describer_->npuGate());
+                        double p = reranker_->rerank(positives[best_r], desc);
+                        if (p >= 0) {           // p<0 = rkllm 失败：放行不阻断
+                            rv["rerank_score"] = round4(p);
+                            rv["rerank_threshold"] = rerank_thr;
+                            if (p < rerank_thr) pass = false;
+                        }
+                    }
+                    rv["review"] = pass ? "passed" : "rejected";
+                    if (!pass) v.kind = "review_rejected";
+                } catch (const std::exception & e) {
+                    rv["review"] = "error";
+                    rv["review_error"] = e.what();
+                }
+            }
         } catch (const std::exception & e) {
             v.kind = "error";
             out = e.what();
@@ -257,6 +386,7 @@ void ReferService::loop(std::string text) {
         for (auto & b : v.boxes)
             entry["boxes"].push_back({b[0], b[1], b[2], b[3]});
         entry["out"] = out.size() > 240 ? out.substr(0, 240) : out;
+        if (!rv.is_null()) entry.update(rv);
         {
             std::lock_guard<std::mutex> lk(mu_);
             results_[rel] = std::move(entry);
@@ -296,6 +426,10 @@ json ReferService::statusJson() const {
     }
     j["elapsed_ms"] = ((finished_ms_ > 0 ? finished_ms_ : now_ms()) - started_ms_);
     j["prompt_template"] = cfg_.refer_prompt;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        j["review"] = review_;             // null=该文本未开启核验
+    }
     return j;
 }
 
@@ -341,5 +475,58 @@ json ReferService::textsJson() const {
     std::sort(out.begin(), out.end(), [](const json & a, const json & b) {
         return a.value("updated_ms", (int64_t)0) > b.value("updated_ms", (int64_t)0);
     });
+    return out;
+}
+
+std::string ReferService::ruleText(const std::string & rule_id, bool * enabled_out) const {
+    for (auto & task : load_json_array(g_paths->tasks_file)) {
+        if (!task.is_object() || !task.contains("rules") || !task["rules"].is_array())
+            continue;
+        for (auto & rule : task["rules"]) {
+            if (!rule.is_object() || rule.value("id", "") != rule_id) continue;
+            if (enabled_out) *enabled_out = rule.value("enabled", true);
+            return rule.value("name", "");
+        }
+    }
+    return "";
+}
+
+json ReferService::rulesJson() const {
+    json out = json::array();
+    for (auto & task : load_json_array(g_paths->tasks_file)) {
+        if (!task.is_object() || !task.contains("rules") || !task["rules"].is_array())
+            continue;
+        for (auto & rule : task["rules"]) {
+            if (!rule.is_object()) continue;
+            std::string name = rule.value("name", "");
+            json item;
+            item["rule_id"] = rule.value("id", "");
+            item["text"] = name;
+            item["enabled"] = rule.value("enabled", true);
+            item["review_enabled"] = rule.value("review_enabled", false);
+            item["task_id"] = task.value("id", "");
+            item["task_name"] = task.value("name", "");
+            // 该文本已有扫描概况 → 读持久化结果文件（无文件=没扫过）
+            json scan = json::object();
+            std::ifstream f(resultPath(name));
+            if (f) {
+                try {
+                    json j = json::parse(f);
+                    int hits = 0, rej = 0, total = 0;
+                    if (j.contains("files") && j["files"].is_object())
+                        for (auto & [k, e] : j["files"].items()) {
+                            total++;
+                            std::string v = e.value("verdict", "");
+                            if (v == "hit") hits++;
+                            else if (v == "review_rejected") rej++;
+                        }
+                    scan = {{"hits", hits}, {"review_rejected", rej}, {"total", total},
+                            {"updated_ms", j.value("updated_ms", (int64_t)0)}};
+                } catch (...) {}
+            }
+            item["scan"] = scan;
+            out.push_back(std::move(item));
+        }
+    }
     return out;
 }

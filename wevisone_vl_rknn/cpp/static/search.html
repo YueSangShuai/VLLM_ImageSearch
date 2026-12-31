@@ -102,8 +102,12 @@
                 <button id="referBtn" onclick="doRefer()">开始扫描</button>
             </div>
             <div class="hint">逐张 referring 核验，单图约 3~5 秒；任务后台执行，可离开页面。
-                复核（描述→BGE→rerank）因描述塔跨语种问题暂缓，见 wevisone_vl_rknn/test.md 12-22。</div>
+                核验（描述→BGE→可选 Reranker）按规则开启：到「算法布控」为对应规则勾选「开启核验」，
+                布控文本与规则名/正样本一致时自动生效（正样本建议与英文描述同语种）。</div>
             <div id="referStatus"></div>
+            <div class="hint" style="margin-top:.5rem">布控规则（点击直接扫描；✓=开启核验）：</div>
+            <div class="refer-texts" id="refRules"><span style="color:#94a3b8">（暂无规则，可到「算法布控」新建）</span></div>
+            <div class="hint" style="margin-top:.5rem">历史扫描文本：</div>
             <div class="refer-texts" id="refTexts"></div>
         </div>
 
@@ -231,6 +235,7 @@
                 if (referPollTimer) {
                     clearInterval(referPollTimer); referPollTimer = null;
                     loadReferResults(s.text);   // 刚跑完 → 自动出结果
+                    loadRefRules();             // 刷新规则徽标
                 }
             }
         }
@@ -247,6 +252,30 @@
                     chip.textContent = `${t.text}（${t.hits}/${t.total}）`;
                     chip.title = "查看该布控文本的历史扫描结果";
                     chip.onclick = () => { $("refQuery").value = t.text; loadReferResults(t.text); };
+                    box.appendChild(chip);
+                }
+            } catch (e) { /* 旧后端无此路由 */ }
+        }
+
+        async function loadRefRules() {
+            try {
+                const rules = await api("/api/refer/rules");
+                const box = $("refRules");
+                if (!Array.isArray(rules) || !rules.length) return;
+                box.innerHTML = "";
+                for (const r of rules) {
+                    if (!r.text) continue;
+                    const chip = document.createElement("span");
+                    chip.className = "refer-chip";
+                    const sc = r.scan || {};
+                    let badge = "";
+                    if (sc.total) badge = `（${sc.hits}/${sc.total}` +
+                                          (sc.review_rejected ? `，剔${sc.review_rejected}` : "") + "）";
+                    chip.textContent = (r.review_enabled ? "✓" : "") + r.text + badge;
+                    if (!r.enabled) chip.style.opacity = "0.4";
+                    chip.title = `规则「${r.text}」· 任务「${r.task_name || ""}」` +
+                                 (r.review_enabled ? " · 已开核验" : "") + "，点击扫描";
+                    chip.onclick = () => { $("refQuery").value = r.text; doRefer(); };
                     box.appendChild(chip);
                 }
             } catch (e) { /* 旧后端无此路由 */ }
@@ -324,6 +353,7 @@
 
         refreshRefer();
         refreshReferTexts();
+        loadRefRules();
         setInterval(() => { if (!referPollTimer) refreshRefer(); }, 8000);
     </script>
 </body>

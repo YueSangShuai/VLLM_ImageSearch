@@ -50,7 +50,9 @@ int main(int argc, char ** argv) {
     // 与告警链（若开）只慢不错。VLM 加载失败时 ready()=false，路由回 503。
     std::unique_ptr<ReferService> refer;
     if (monitor->describer() && monitor->describer()->ok()) {
-        refer = std::make_unique<ReferService>(monitor->describer(), cfg);
+        refer = std::make_unique<ReferService>(monitor->describer(),
+                                               monitor->embedder(),
+                                               monitor->reranker(), cfg);
         printf("✅ 布控 referring 已启用（图库 %s，prompt 模板共 %zu 字）\n",
                cfg.gallery_dirs.c_str(), cfg.refer_prompt.size());
     } else {

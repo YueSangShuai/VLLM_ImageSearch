@@ -39,6 +39,8 @@ public:
     // 文搜图借用共享单例（同 Matcher 的用法）：不重复加载任何模型
     VlmDescriber * describer() { return describer_.get(); }
     TextEmbedder * embedder() { return embedder_.get(); }
+    // 布控 referring 核验借用（fork 新增）：RERANKER_MODEL_PATH 空时=nullptr
+    Reranker * reranker() { return reranker_.get(); }
 
 private:
     void handleAlert(const json & alert);   // 对应 handle_alert：prepend_alert

@@ -1,6 +1,7 @@
 #include "json_store.h"
 #include "util.h"
 
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 
@@ -13,7 +14,10 @@ int g_debug_log_max = 0;  // 0=不限条数
 Paths Paths::from_data_dir(const std::string &dir) {
     Paths p;
     p.data_dir = dir;
-    p.devices_file = dir + "/devices.json";
+    // fork 差分⑧：设备表直连线上 data 目录（分时互斥，同一时刻只有一个实例读写）。
+    // 不用 symlink：save_json_atomic 是 rename，首次写入就会把符号链接替换成普通文件断链。
+    const char *dev_env = std::getenv("WEB_VLLM_DEVICES_FILE");
+    p.devices_file = (dev_env && *dev_env) ? std::string(dev_env) : dir + "/devices.json";
     p.rules_file = dir + "/rules.json";
     p.tasks_file = dir + "/tasks.json";
     p.log_file = dir + "/detection_log.json";

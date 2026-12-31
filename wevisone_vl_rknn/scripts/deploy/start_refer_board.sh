@@ -30,11 +30,13 @@ setsid env -i HOME=/home/pi PATH=/usr/bin:/bin \
   LD_LIBRARY_PATH=/home/web_vllm_rknn/lib \
   WEB_VLLM_ROOT="$R" WEB_VLLM_DATA_DIR="$R/data" \
   WEB_VLLM_MODELS_DIR=/home/web_vllm_rknn/models \
+  WEB_VLLM_DEVICES_FILE=/home/web_vllm_rknn/data/devices.json \
   EMBEDDING_VOCAB_PATH=/home/web_vllm_rknn/models/vocab.txt \
   WEB_VLLM_PORT=5010 \
   VLM_MODEL_NAME="$T/wevisone_vl_vision_rk3588.rknn" \
   VLM_MMPROJ_PATH="$T/wevisone-vl-2b_w8a8_rk3588.rkllm" \
   VLM_ATTR_HEAD_PATH=off \
+  RERANKER_MODEL_PATH=/home/web_vllm_rknn/models/qwen3-reranker-0.6b_w8a8v2_rk3588.rkllm \
   VLM_IMG_START="$A_START" VLM_IMG_END="$A_END" VLM_IMG_CONTENT="$A_CONTENT" \
   SEARCH_ENABLED=false SURVEILLANCE_ENABLED=false GALLERY_DIRS=full_imgs \
   RKLLM_NPU_CORE_NUM=3 \

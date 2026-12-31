@@ -49,6 +49,19 @@ static json body_val(const json & d, const char * key, const json & def) {
     return def;
 }
 
+// ---- 规则核验字段防御（← /rules 页每条规则「开启核验」开关 review_enabled） ----
+// 未开启核验时强制 rerank_threshold=0：reranker 依赖 BGE 初筛，
+// 不允许在核验关闭时单独开启（与表单置灰逻辑一致，防手改 JSON 绕过）。
+static void normalizeRuleReview(json & rules) {
+    if (!rules.is_array()) return;
+    for (auto & r : rules) {
+        if (!r.is_object()) continue;
+        bool on = r.contains("review_enabled") && r["review_enabled"].is_boolean() &&
+                  r["review_enabled"].get<bool>();
+        if (!on) r["rerank_threshold"] = 0;
+    }
+}
+
 // ---- 按设备过滤配置白名单清洗（/api/devices PUT ← /filters 页保存） ----
 // roi_regions: [{x,y,w,h} 归一化 0..1]，逐夹紧、非法项丢弃
 static json sanitizeRoiRegions(const json & in) {
@@ -649,6 +662,7 @@ void Server::setup_routes() {
         task["device_name"] = body_str(data, "device_name");
         task["device"] = body_val(data, "device", json::object());
         task["rules"] = body_val(data, "rules", json::array());
+        normalizeRuleReview(task["rules"]);
         task["created_at"] = now_isoformat();
 
         json tasks = load_json_array(g_paths->tasks_file);
@@ -678,6 +692,7 @@ void Server::setup_routes() {
                 t["device"] = data.contains("device") ? data["device"]
                                                       : t.value("device", json::object());
                 if (data.contains("rules")) t["rules"] = data["rules"];
+                normalizeRuleReview(t["rules"]);
                 break;
             }
         }
@@ -937,16 +952,35 @@ void Server::setup_routes() {
         std::string text = body_str(data, "text");
         text.erase(0, text.find_first_not_of(" \t\r\n"));
         text.erase(text.find_last_not_of(" \t\r\n") + 1);
+        std::string rule_id = body_str(data, "rule_id");
+        // 无 text 带 rule_id：按规则扫描（规则名=布控文本；tasks[].rules[] 口径）
+        if (text.empty() && !rule_id.empty()) {
+            bool enabled = false;
+            text = refer_->ruleText(rule_id, &enabled);
+            if (text.empty()) {
+                res_json(res, {{"success", false}, {"error", "规则不存在"}}, 404);
+                return;
+            }
+            if (!enabled) {
+                res_json(res, {{"success", false}, {"error", "规则已禁用"}}, 400);
+                return;
+            }
+        }
         if (text.empty()) {
             res_json(res, {{"success", false}, {"error", "text 不能为空"}}, 400);
             return;
         }
-        if (body_val(data, "review", false).is_boolean() &&
-            body_val(data, "review", false).get<bool>()) {
-            // 复核三段式（描述→BGE→rerank）路线 C 缓行：EN 描述×中文布控不可用，
-            // 见 wevisone_vl_rknn/test.md 12-22。接口位保留，路线定了在此接上。
+        // 核验按规则驱动（算法布控页每条规则「开启核验」=review_enabled）：
+        // 布控文本命中开启核验的规则即在任务内自动走 描述→BGE→(rerank)；未开启即纯 referring。
+        // 请求体 review=true 显式要求核验时，必须存在对应规则，否则 400 指路。
+        json review_rule = refer_->findReviewRule(text);
+        bool want_review = body_val(data, "review", false).is_boolean() &&
+                           body_val(data, "review", false).get<bool>();
+        if (want_review && review_rule.is_null()) {
             res_json(res, {{"success", false},
-                           {"error", "复核（review）一期未实现（跨语种问题待定案）"}}, 501);
+                           {"error", "未找到为该布控文本开启核验的规则：请到 算法布控 "
+                                     "新建/编辑规则（规则名或正样本文本任一行与该文本一致），"
+                                     "勾选「开启核验」后重试"}}, 400);
             return;
         }
         if (!refer_->start(text)) {
@@ -954,7 +988,8 @@ void Server::setup_routes() {
                            {"error", "扫描任务已在运行（先 /api/refer/stop 或等它跑完）"}}, 409);
             return;
         }
-        res_json(res, {{"success", true}, {"started", true}, {"text", text}});
+        res_json(res, {{"success", true}, {"started", true}, {"text", text},
+                       {"review", review_rule}});
     });
 
     svr_.Get("/api/refer/status", [this](const httplib::Request &, httplib::Response & res) {
@@ -997,6 +1032,15 @@ void Server::setup_routes() {
             return;
         }
         res_json(res, refer_->textsJson());
+    });
+
+    // 规则清单（tasks[].rules[] 打平 + 每条的扫描概况）；规则 CRUD 本身走现成 /api/tasks
+    svr_.Get("/api/refer/rules", [this](const httplib::Request &, httplib::Response & res) {
+        if (!refer_) {
+            res_json(res, json::array());
+            return;
+        }
+        res_json(res, refer_->rulesJson());
     });
 
     // ==================== 监控状态 ====================
