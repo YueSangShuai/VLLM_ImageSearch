@@ -242,6 +242,8 @@ static bool bench_vlm(const Config &cfg, const std::vector<ImageRGB> &imgs,
 
     std::string prompt = cfg.description_prompt;
     if (prompt.empty()) prompt = "Describe the pedestrian in the image.";
+    // BENCH_EACH=1：逐图打印生成结果（批量离线评测用；缺省行为不变=只打末次）
+    const bool each_out = std::getenv("BENCH_EACH") != nullptr;
 
     Stats st;
     size_t chars_sum = 0;
@@ -254,14 +256,14 @@ static bool bench_vlm(const Config &cfg, const std::vector<ImageRGB> &imgs,
                                              head_on ? &head_attrs : nullptr);
         double dt = now_ms() - a;
         if (i >= warmup) { st.add(dt); chars_sum += utf8_length(out); }
-        if (i == warmup + iters - 1)
+        if (each_out || i == warmup + iters - 1)
             printf("  [图%d %dx%d] (%.0fms)\n", i + 1, img.w, img.h, dt);
         if (head_on) {
             std::string j;
             for (const auto & at : head_attrs) { if (!j.empty()) j += ","; j += at; }
             printf("    头属性: %s\n", j.empty() ? "(无)" : j.c_str());
         }
-        if (i == warmup + iters - 1)
+        if (each_out || i == warmup + iters - 1)
             printf("  末次输出(%zu字): %s\n", utf8_length(out),
                    utf8_substr(out, 400).c_str());
     }

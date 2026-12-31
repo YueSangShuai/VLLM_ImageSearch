@@ -525,3 +525,85 @@ librkllmrt 1.3.1 头文件已带 `RKLLMPromptCacheParam{save_prompt_cache, promp
   检测/描述/3 ffmpeg/3 online 全复。压实删旧图使 gallery 存活降至 836（墓碑回收正常）。
 - persistent 改造本身与此事故无关（拉流线程无恙）；验收清单中「满载时延」当初测的是
   建库空闲窗口，并发提交才见真章——教训已沉淀进 BUILD_CHANGES 铁律。
+
+### 2026-12-29 看图裁判融合链路上线（shadow 模式）：接 12-28「⑤接线预估（未做）」
+- 设计（与用户定稿）：每条规则三路信号（b=BGE 分 / rerank-P / P_f=看图判定）四分区合流，
+  融合是加法——BGE/rerank 老路零改动，看图裁判既救漏检（T3）也压误报（T2）：
+  T1 双证→告警；T2 老路过但看图 no→核验阈临时抬到 0.85 重比已算 P_r（不硬否决、无核验证据
+  维持老路）；T3 老路不过但看图 yes 且 P_f≥强点(0.7)→直接告警**不过 rerank**（漏检约半壁
+  描述段没写属性、rerank 复检必杀），弱带[0.5,0.7)需 b≥0.45 背书；T4 双否不告警。
+  分歧升级（争议规则单规则聚焦追问）为 active 后的 Phase 3。
+- 代码：新增 `cpp/src/fusion.{h,cpp}`（纯逻辑：renderPrompt/parseVerdicts 逐字复刻离线
+  analyze_fusion_full.py 口径/decide），`config` 6 旋钮 VLM_FUSION_MODE(off|shadow|active
+  默认 off)/STRONG_THR/WEAK_THR/WEAK_BGE_SUPPORT/T2_RERANK_THR/MAX_TOKENS170，
+  `matcher` updateRules 渲染编号问题清单进 prompt（问句 fusion_text 优先否则 name）+ match
+  规则循环 rerank 块后四分区（shadow 只填 d[fusion_*] 不改 passed）+ describeImage 剥判定行
+  留描述半段喂 BGE + match json/dbg 带融合字段+fusion_raw，`stream_processor` 告警/日志/
+  matched_rules/debug 四处传递。CMake 加 fusion.cpp 进服务 target + 新 target fusion_logit_probe。
+- 自测：`cpp/tools/fusion_parse_test.cpp` 宿主断言 ALL PASS + **与离线 Python 在 129 张真机
+  输出对拍 0 差异**；交叉编译+qemu 依赖自检过。
+- 上板 shadow：boot「🔀 融合已启用 mode=shadow」实锤、匹配明细带 [裁判…/T…]、告警决策与
+  shadow 前一致；当场抓到「拿餐盘的人」BGE 过阈但 rerank 未过被老路丢、看图判 yes→T3。
+  换跑动中服务二进制遇 ETXTBSY → scp 到 /home/pi 再 mv 换名重启。
+- **live 关键发现**：格式遵循远差于离线（首采 8 帧仅 2 帧可解析，离线 129 是 ~95%）——低质量帧
+  W8A8 放弃紧凑格式（West Door 正门人脸糊→整屏散文无 yes/no；餐具立柱偶发「1. 规则\nno」独立行）。
+  但 na→T4 不救、T2 需显式 no，**格式跑飞安全退化为老路决策**→印证 shadow-first。格式遵循修复
+  （规则乱序/few-shot/补判定 LoRA，同 12-28④）是 active 前置。
+- 待办：shadow 全量分布（脚本 /home/pi/fusion_shadow_stats.py 已备，需更多流量）→ 定操作点；
+  fusion_logit_probe 上板实测（GENERATE 回调带 logits 否，通则 p_f 换连续分）；129 上板复跑
+  （问句换 rule.name 是否不塌）；格式修复；active 切换 + per-rule 关偏重规则。
+  回退：板上 run_web_rk.sh VLM_FUSION_MODE=off 秒回旧行为。详见 BUILD_CHANGES 12-29 条。
+- 附：本目录外另有 `../web_config/web_vllm_rknn/data/`（Nov-9 旧配置导出树，tasks.json 9942B
+  vs 现网 14973B，stale 勿当现网源）；板端 /home/web_vllm_rknn/data 与宿主 output_cpp/data 才是活配置。
+
+#### 12-29 现状问题诊断 + 下一步计划（用户选定 A 方向，待执行）
+
+**问题（按严重度）**：
+- **P0 融合 prompt 不是离线验证那版**：离线 70.8% 用「**先输出**一句中文描述**该行人外观动作**…规则：**1.此人背着背包**(陈述句)」；
+  现网 renderPrompt 拼的是线上通用「一句中文详细描述**这张图像**，**不用解释**\n…规则：**1.背包的人**(名词短语)」。
+  三处偏移都朝坏方向：①「先…然后」时序锚丢失；②「该行人」→「这张图像」鼓励写整场景；③「不用解释」与逐条判定自相矛盾。
+  实锤：West Door 原文逐条写散文「1. 蓝衣服男生 - …并非蓝色。」且在 170 token 处截断在「根据」。
+  → 「95%→25%」= prompt 变了 + 散文格式 + 截断；离线大饼不能假设 live 成立。
+- **P1 active 现在绝不能开**：文本版 yes=1.0 恒 ≥ 强点 0.7 → 任何 yes 都救回 = 把离线「背包恒 yes」偏置直接放成告警（9 误报 7 是 yes）。
+  上 active 前必须先有 logit 连续分（探针未跑）或同图采样 3 次。
+- **P1 T3「救回」例子未经真值证实**：楼梯间外「拿餐盘 yes/rerank 0.46」无 ground truth，可能正是 yes 偏置假救回。shadow 里 T3 全算「候选」不算「救回」。
+- **P2 净收益暂为负**：每帧 +50 token(+3.5s/人)，但 5 台里 4 台判定解析不出(na) → 付延迟没拿信号；NPU 全局门串行，长期挂着挤描述/rerank/建库。
+- **P2** 板钟落后 ~41 天(板端 11-18 vs 真 12-29)，shadow 数据/告警目录日期全错；
+  T2 只复核 BGE 已过+rerank 已算的规则，live 多数 BGE 没过→只能靠 T3 而 T3 卡格式 na → 现融合几乎不改决策（安全但无效果）。
+
+**计划（选项 A：先修 prompt 与格式遵循，再谈 logit/active）**：
+1. **renderPrompt 改回行人锚定 + 强时序**：描述段用离线「先输出一句中文描述该行人的外观与动作」句式（去掉矛盾的「不用解释」），
+   BGE 兼容问题：描述半段本就喂 BGE，需验证换描述句后 BGE 分数分布是否漂移（现网描述历次调过，12-10 通用化过），
+   必要时做「行人锚定描述段 + 判定段」但描述措辞对 BGE 的影响要单独测。
+   规则问句可选做「陈述句化」（背包的人→此人背着背包）提升 yes/no 可判定性；措辞改动一律过 129 复跑验。
+2. **129 上板复跑双变体**：①线上 rule.name 名词短语版 ②离线手写陈述句版（+行人锚定描述段）——analyze_fusion_full.py 出分规则表，
+   确认哪个变体格式遵循不塌、指标守住；问句措辞回退则给该规则加 fusion_text 覆盖。
+3. **token 预算**：确认 max_new_tokens=170 对 8~11 条规则够不够（West Door 被截断），必要时提预算或限单设备规则数/紧凑问句。
+4. 格式遵循回到 ~90% 后，再跑 **fusion_logit_probe** 决定 p_f 是否换 logit 连续分（激活弱带）；
+   有连续分后才谈 active（默认 0.7 起，背包类偏重规则可 per-rule 关救回路）。
+5. 板钟对齐（sudo date -s，板无外网 chrony）让 shadow 观测日期正常。
+6. 全程 VLM_FUSION_MODE=shadow 保持，改 prompt 后重编上板 shadow 观察；off 秒回退。
+**门槛**：prompt 修好 + 129 复跑守住指标 + 格式遵循~90% 之前，不碰 active、不投 logit。
+
+### 2026-12-30 计划A 步骤1/3 完成、步骤2 被板端重启打断（详见 BUILD_CHANGES 同日条）
+- ✅ 步骤1 renderPrompt 修复：融合路径不再拼通用 base_prompt，改专属描述段
+  （VLM_FUSION_DESC_PROMPT，默认=离线「先输出一句中文描述该行人的外观与动作。」），
+  golden 断言与离线 fusion_prompt2.txt 逐字节一致（宿主自测 ALL PASS）。BGE 分数分布
+  漂移观测留 shadow 期做（debug_log rule_details.score 换 prompt 前后对比）。
+- ✅ 步骤3 token 预算：紧凑格式 10 规则最长 132 字≈90 token，170 对 11 规则富余，维持 170。
+- ✅ 上板：新二进制 8e46a0b7（.bak_1229 可退）+ 板钟对齐（落后 41 天 → 校正）boot 实锤 shadow。
+- ⛔ 步骤2 129 双变体复跑：变体 A 跑到一半板子 **reboot#1**（NPU 满载时），服务冷启时
+  **reboot#2**；pstore 空=断电式硬重启，首要嫌疑供电不稳；板 /tmp 两次被整体清空、
+  评测输出全灭（资产已迁 /home/pi/ab1229 持久目录，runner 已改自 detach+分批续跑版待用）。
+  用户新疑点=自启程序占 NPU——rc.local/crontab 两处自启均指向已不存在的十月遗留脚本（排除），
+  systemd hdmi-on/lcd2usb/setup-eth-smp 单元与 fuser /dev/rknpu 实例数待查（宿主分类器抖动中断）。
+- ✅ 追加修复（同日，用户实锤第二层危害）：散文跑飞帧整段复读规则名喂 BGE=定向虚高且 shadow 老路
+  照跑=假告警风险 → parseVerdicts 描述截断到枚举起点（min(判定 token, 枚举起点)），宿主 8 断言
+  ALL PASS，二进制已编**待推**。详见 BUILD_CHANGES 12-30 两条。
+- 设计方案候选（12-30 与用户讨论）：**两轮 keep_history 模式**——描述轮（无规则，BGE 干净）+
+  判定轮按需追问（同进程 KV 续用，免二次视觉+图像 embedding，前提=实测 "KV cache reuse failed"
+  W 线不回退多模态复用）。相对单次融合省时≈0，但灰带才追问 ⇒ 平均帧时间低于现状 + 格式更稳。
+  与 Phase 3 分歧升级同机制；probe 待写。
+- 下一步（顺序）：①热修复推板（待用户点头）+ 散文污染取证出数（prose_check.py 已备）
+  ②查完自启/NPU 实例 + 观察板上电稳定 1-2h ③分 3 批复跑双变体出分定措辞
+  ④shadow 数据对比 BGE 分布漂移 ⑤keep_history probe ⑥格式遵循回 ~90% 才谈 logit/active。

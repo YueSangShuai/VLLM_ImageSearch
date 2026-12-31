@@ -48,7 +48,12 @@ Matcher::Matcher(VlmDescriber * describer, TextEmbedder * embedder, Reranker * r
     temp_ = cfg.vlm_temperature;
     rep_ = cfg.vlm_repetition_penalty;
     head_on_ = vlm_ && vlm_->attrHeadReady();
+    fusion_on_ = cfg.fusionEnabled();
     description_prompt_ = base_prompt_;
+    if (fusion_on_)
+        printf("🔀 看图裁判融合已启用（mode=%s strong=%.2f weak=%.2f t2_rerank=%.2f）\n",
+               cfg.fusion_mode.c_str(), cfg.fusion_strong_thr, cfg.fusion_weak_thr,
+               cfg.fusion_t2_rerank_thr);
 }
 
 // ---- 文本工具实现 ----
@@ -164,13 +169,19 @@ static bool isNoiseClause(const std::string & s) {
 
 // ---- 业务流程 ----
 
-Matcher::DescResult Matcher::describeImage(const ImageRGB & img, const std::string & prompt) {
+Matcher::DescResult Matcher::describeImage(const ImageRGB & img, const std::string & prompt,
+                                           const std::vector<std::string> & fusion_ids) {
     // describe_image：一次生成出描述；属性线性头随视觉同一次前向顺带产出（头未启用则属性为空）
     // 结果走局部返回而非共享成员：调用方（match）不持 mu_ 也能安全生成
+    // 融合开启时：token 预算抬到 fusion_max_new_tokens（判定行 ~50 token），
+    // 并把判定行从描述里剥掉（描述半段照常喂 BGE/rerank，老路口径不变）
     DescResult r;
-    std::string description = vlm_->describe(img, prompt, vlm_max_, temp_, rep_,
-                                             head_on_ ? &r.attrs : nullptr);
-    auto [en, zh] = splitBilingual(description);
+    int max_tok = fusion_ids.empty() ? vlm_max_ : std::max(vlm_max_, cfg_.fusion_max_new_tokens);
+    r.raw = vlm_->describe(img, prompt, max_tok, temp_, rep_, head_on_ ? &r.attrs : nullptr);
+    std::string desc_src = r.raw;
+    if (!fusion_ids.empty())
+        desc_src = fusion::parseVerdicts(r.raw, fusion_ids.size(), &r.verdicts);
+    auto [en, zh] = splitBilingual(desc_src);
     r.zh = zh.empty() ? "" : collapseWs(zh);
     r.text = cleanVlmDescription(en, 1200);
     return r;
@@ -260,7 +271,31 @@ void Matcher::updateRules(const json & rules) {
             rule_emb_[id] = std::move(m);
         }
 
-        description_prompt_ = base_prompt_;
+        // 融合裁判：按启用规则渲染编号问题清单（历史 {rules} 注入挂点，见 10-30/11-03 条目；
+        // 本次为离线 129 张验证后的重接，mode=off 时与旧行完全一致）
+        fusion_rule_ids_.clear();
+        fusion_rule_texts_.clear();
+        if (fusion_on_) {
+            std::vector<fusion::Rule> frules;
+            for (const auto & rule : rules_) {
+                std::string id = getStr(rule, "id");
+                if (id.empty()) continue;
+                std::string text = getStr(rule, "fusion_text");   // 规则可配专用问句
+                if (text.empty()) text = getStr(rule, "name");
+                text = sanitizeRuleText(text, 40);                // 防换行/超长破坏 prompt 结构
+                if (text.empty()) continue;
+                frules.push_back({id, text});
+            }
+            for (const auto & fr : frules) {
+                fusion_rule_ids_.push_back(fr.id);
+                fusion_rule_texts_.push_back(fr.text);
+            }
+            // 融合路径用专属描述段（行人锚定），不再拼线上通用 base_prompt——P0：
+            // 「详细描述这张图像，不用解释」+名词短语规则把离线 95% 格式遵循打到 live 25%
+            description_prompt_ = fusion::renderPrompt(cfg_.fusion_desc_prompt, frules);
+        } else {
+            description_prompt_ = base_prompt_;
+        }
     }
 }
 
@@ -276,11 +311,13 @@ json Matcher::describeForDebug(const ImageRGB & image) {
     // 要排队等 ~16s；refreshRules 又持 Monitor::mu_ 调 updateRules，会连锁拖住
     // /api/monitoring/status、start/stop 等接口，表现为整站假死。
     std::string prompt;
+    std::vector<std::string> fids;
     {
         std::lock_guard<std::mutex> lk(mu_);
         prompt = description_prompt_;
+        fids = fusion_rule_ids_;
     }
-    DescResult dr = describeImage(image, prompt);
+    DescResult dr = describeImage(image, prompt, fids);
     json snap;
     snap["description"] = dr.text;
     snap["description_zh"] = dr.zh;
@@ -294,6 +331,7 @@ json Matcher::match(const ImageRGB & image) {
     // match：BGE 向量匹配（自然语言规则）+ 可选 Qwen3-Reranker 二次核验
     json empty = json::array();
     std::string prompt;
+    std::vector<std::string> fids;        // 融合编号→rule id 快照（与 prompt 渲染同批）
     bool rules_empty;
     {
         std::lock_guard<std::mutex> lk(mu_);
@@ -302,6 +340,7 @@ json Matcher::match(const ImageRGB & image) {
         rules_empty = rules_.empty();
         if (!rules_empty && rule_emb_.empty()) return empty;
         prompt = description_prompt_;
+        fids = fusion_rule_ids_;
     }
     if (rules_empty) {
         // 调试捕获开启且无规则：仍生成一次描述供 /debug 展示（生成在 mu_ 锁外）
@@ -318,7 +357,7 @@ json Matcher::match(const ImageRGB & image) {
 
     // VLM 描述（秒级）不持 matcher mu_：刷新规则时的 updateRules 不必排队等描述
     // （这正是「更新规则整个平台卡住」的根因）；多设备并发生成由 VlmDescriber 内部锁兜底
-    DescResult dr = describeImage(image, prompt);
+    DescResult dr = describeImage(image, prompt, fids);
 
     std::lock_guard<std::mutex> lk(mu_);
     std::string description = dr.text;
@@ -331,6 +370,7 @@ json Matcher::match(const ImageRGB & image) {
         json attrs = json::array();
         for (const auto & a : dr.attrs) attrs.push_back(a);
         dbg_snapshot_["attributes"] = attrs;
+        if (fusion_on_) dbg_snapshot_["fusion_raw"] = dr.raw;   // 判定行原文，标定操作点用
     }
 
     if (description.empty()) {
@@ -412,14 +452,55 @@ json Matcher::match(const ImageRGB & image) {
         }
         bool rerank_blocked = rerank_checked && rerank_p >= 0 && rerank_p < rerank_thr;
 
-        // 调试明细入表：状态区分 命中/低于阈值/核验未过/冷却中
+        // ===== 融合裁判「看图裁判」：三路信号四分区（fusion.h；12-29 接线）=====
+        // shadow=照常计算但只留痕（passed 不动）；active=decide() 说了算。
+        // T3 救回不过 rerank：漏检约半壁描述段没写属性，文本复核必杀（12-25 误差归因）。
+        fusion::Decision fd;
+        bool fused = false;
+        bool alert_final = passed;
+        if (fusion_on_) {
+            fused = true;
+            int fver = fusion::kNoVerdict;
+            auto fit = std::find(fids.begin(), fids.end(), id);   // id→编号（与 prompt 渲染同序）
+            if (fit != fids.end() && (size_t)(fit - fids.begin()) < dr.verdicts.size()) {
+                fver = dr.verdicts[(size_t)(fit - fids.begin())];
+                d["fusion_num"] = (int)(fit - fids.begin()) + 1;
+            }
+            double p_f = (fver == fusion::kYes) ? 1.0 : 0.0;   // logit 版在此换连续分（Phase 2）
+            d["fusion_verdict"] = fusion::verdictName(fver);
+            d["fusion_score"] = round4(p_f);
+            fusion::Signals sig;
+            sig.old_alert = passed;
+            sig.bge_score = best_positive_score;
+            sig.rerank_checked = rerank_checked;
+            sig.rerank_p = rerank_p;
+            sig.rerank_thr = rerank_thr;
+            sig.verdict = fver;
+            sig.p_f = p_f;
+            sig.strong_thr = cfg_.fusion_strong_thr;
+            sig.weak_thr = cfg_.fusion_weak_thr;
+            sig.weak_bge_support = cfg_.fusion_weak_bge_support;
+            sig.t2_rerank_thr = cfg_.fusion_t2_rerank_thr;
+            fd = fusion::decide(sig);
+            d["fusion_zone"] = fd.zone;
+            d["fusion_alert"] = fd.alert;
+            if (fd.note && *fd.note) d["fusion_note"] = fd.note;
+            if (cfg_.fusion_mode == "active") alert_final = fd.alert;
+        }
+        // 老路会告警、decide 判不告警 = T2 拦下（shadow 时 alert_final 不变，不误标）
+        bool fusion_t2_blocked = fused && passed && !fd.alert &&
+                                 cfg_.fusion_mode == "active";
+
+        // 调试明细入表：状态区分 命中/低于阈值/核验未过/融合T2拦下/冷却中
         d["score"] = round4(best_positive_score);
         if (in_cooldown) {
             d["status"] = "cooldown";
-            d["would_hit"] = passed;
-        } else if (passed) {
+            d["would_hit"] = alert_final;
+        } else if (alert_final) {
             d["status"] = "hit";
             d["hit"] = true;
+        } else if (fusion_t2_blocked) {
+            d["status"] = "fusion_t2_rejected";
         } else if (rerank_blocked) {
             d["status"] = "rerank_rejected";
         } else {
@@ -428,7 +509,7 @@ json Matcher::match(const ImageRGB & image) {
         d["positive_list"] = pos_texts_.count(id) ? json(pos_texts_[id]) : json::array();
         d["positive_scores"] = positive_scores;
         dbg_rules.push_back(d);
-        if (!passed || in_cooldown) continue;   // 冷却中只记分不触发，与旧行为一致
+        if (!alert_final || in_cooldown) continue;   // 冷却中只记分不触发，与旧行为一致
 
         // 先备份旧冷却时刻再覆盖：朝向过滤在 match 之后才丢弃命中，
         // 被丢弃的规则靠 undoTrigger 还原到这里（丢弃的命中不该启动冷却）
@@ -446,6 +527,12 @@ json Matcher::match(const ImageRGB & image) {
         if (rerank_checked) {   // 命中的规则也带上核验分，告警/检测日志可追溯
             m["rerank_score"] = rerank_p >= 0 ? json(round4(rerank_p)) : json();
             m["rerank_threshold"] = round4(rerank_thr);
+        }
+        if (fused) {            // 看图裁判痕迹（救回/双证/抬阈放行 一目了然）
+            m["fusion_verdict"] = d["fusion_verdict"];
+            m["fusion_score"] = d["fusion_score"];
+            m["fusion_zone"] = fd.zone;
+            m["fusion_rescued"] = fd.rescued;
         }
         m["description"] = description;
         m["base_description"] = description;

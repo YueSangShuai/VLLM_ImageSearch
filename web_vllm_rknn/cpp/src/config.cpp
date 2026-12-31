@@ -106,6 +106,24 @@ Config Config::load() {
     c.vlm_temperature = getenv_double("VLM_GENERATION_TEMPERATURE", 0.0);
     c.vlm_repetition_penalty = getenv_double("VLM_REPETITION_PENALTY", 1.2);
 
+    // 看图裁判融合链路：VLM_FUSION_MODE=off|shadow|active（默认 off=零行为变化）
+    std::string fm = getenv_str("VLM_FUSION_MODE", "off");
+    for (auto & ch : fm) ch = (char)tolower(ch);
+    if (fm != "shadow" && fm != "active") {
+        if (fm != "off") printf("未知的VLM_FUSION_MODE: %s，回退 off\n", fm.c_str());
+        fm = "off";
+    }
+    c.fusion_mode = fm;
+    c.fusion_strong_thr = getenv_double("VLM_FUSION_STRONG_THR", 0.7);
+    c.fusion_weak_thr = getenv_double("VLM_FUSION_WEAK_THR", 0.5);
+    c.fusion_weak_bge_support = getenv_double("VLM_FUSION_WEAK_BGE_SUPPORT", 0.45);
+    c.fusion_t2_rerank_thr = getenv_double("VLM_FUSION_T2_RERANK_THR", 0.85);
+    c.fusion_max_new_tokens = (int)getenv_int("VLM_FUSION_MAX_TOKENS", 170);
+    // 融合路径专用描述段：行人锚定+强时序（离线 129 张验证句式）。
+    // 描述半段照常喂 BGE；换措辞对 BGE 分数分布的影响在 shadow 期对比观测。
+    c.fusion_desc_prompt = strip_image_placeholder(getenv_str(
+        "VLM_FUSION_DESC_PROMPT", "先输出一句中文描述该行人的外观与动作。"));
+
     // 属性线性头（qwen_classifer/export_head.py 导出）；VLM_ATTR_HEAD_PATH=off 显式禁用
     // （getenv_str 把空串当未设置，禁用哨兵值用 "off"）
     c.attr_head_path = getenv_str("VLM_ATTR_HEAD_PATH", models_dir + "/attr_head.bin");

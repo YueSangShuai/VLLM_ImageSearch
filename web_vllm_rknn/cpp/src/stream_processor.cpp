@@ -464,8 +464,11 @@ void StreamProcessor::captureDebug(const ImageRGB & person, const ImageRGB & fra
     json rules = json::array();
     if (matched) {
         for (const auto & m : matches) {
-            rules.push_back({{"rule_name", m.value("rule_name", "")},
-                             {"score", m.value("final_score", 0.0)}});
+            json one{{"rule_name", m.value("rule_name", "")},
+                     {"score", m.value("final_score", 0.0)}};
+            if (m.contains("fusion_rescued")) one["fusion_rescued"] = m["fusion_rescued"];
+            if (m.contains("fusion_verdict")) one["fusion_verdict"] = m["fusion_verdict"];
+            rules.push_back(one);
         }
     }
 
@@ -496,12 +499,17 @@ void StreamProcessor::captureDebug(const ImageRGB & person, const ImageRGB & fra
                         (has_p ? format_double(d["rerank_score"].get<double>()) : std::string("故障")) +
                         "/" + format_double(d.value("rerank_threshold", 0.5)) + "]";
             }
+            // 看图裁判融合：附 判定/分区（shadow 期靠这行在 web.log 里数 T2/T3）
+            if (d.contains("fusion_zone"))
+                item += "[裁判" + d.value("fusion_verdict", "na") + "/" +
+                        d.value("fusion_zone", "?") + "]";
             std::string st = d.value("status", "");
             if (st == "hit") hit_s += (hit_s.empty() ? "" : " ") + item;
             else miss_s += (miss_s.empty() ? "" : " ") + item +
                            (st == "cooldown" ? "(冷却)" : st == "no_embedding" ? "(无向量)" :
                             st == "orientation" ? "(朝向不符)" :
-                            st == "rerank_rejected" ? "(核验未过)" : "");
+                            st == "rerank_rejected" ? "(核验未过)" :
+                            st == "fusion_t2_rejected" ? "(裁判no+核验抬阈拦下)" : "");
         }
         printf("[%s] 🐞 匹配明细 | 命中: %s | 未命中: %s\n",
                sanitize_name(getStr(device, "name", "Unknown")).c_str(),
@@ -519,6 +527,7 @@ void StreamProcessor::captureDebug(const ImageRGB & person, const ImageRGB & fra
     entry["description"] = snap.value("description", "");
     entry["description_zh"] = snap.value("description_zh", "");
     entry["attributes"] = snap.contains("attributes") ? snap["attributes"] : json::array();
+    if (snap.contains("fusion_raw")) entry["fusion_raw"] = snap["fusion_raw"];  // 看图裁判原文（shadow 标定用）
     entry["low_quality"] = low_quality;
     entry["image"] = today + "/" + safe_device_name + "/roi/" + img_filename;
     entry["original_image"] = today + "/" + safe_device_name + "/original/" + img_filename;
@@ -655,6 +664,12 @@ void StreamProcessor::processDetection(const Detection & det, const ImageRGB & f
             log_entry["rerank_score"] = match["rerank_score"];
             log_entry["rerank_threshold"] = match.value("rerank_threshold", 0.0);
         }
+        if (match.contains("fusion_zone")) {    // 看图裁判痕迹（救回路告警据此识别）
+            log_entry["fusion_verdict"] = match.value("fusion_verdict", "");
+            log_entry["fusion_score"] = match.value("fusion_score", 0.0);
+            log_entry["fusion_zone"] = match.value("fusion_zone", "");
+            log_entry["fusion_rescued"] = match.value("fusion_rescued", false);
+        }
         log_entry["image"] = rel_roi;
         log_entry["original_image"] = rel_orig;
         log_entry["bbox"] = bbox;
@@ -679,6 +694,12 @@ void StreamProcessor::processDetection(const Detection & det, const ImageRGB & f
         if (match.contains("rerank_score")) {
             alert["rerank_score"] = match["rerank_score"];
             alert["rerank_threshold"] = match.value("rerank_threshold", 0.0);
+        }
+        if (match.contains("fusion_zone")) {
+            alert["fusion_verdict"] = match.value("fusion_verdict", "");
+            alert["fusion_score"] = match.value("fusion_score", 0.0);
+            alert["fusion_zone"] = match.value("fusion_zone", "");
+            alert["fusion_rescued"] = match.value("fusion_rescued", false);
         }
         alert["timestamp"] = timestamp;
         alert["image"] = rel_roi;

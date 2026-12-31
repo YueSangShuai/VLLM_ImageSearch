@@ -44,6 +44,7 @@ add_executable(web_vllm_rknn
     src/vlm_describer.cpp
     src/attr_head.cpp
     src/reranker.cpp
+    src/fusion.cpp
     src/matcher.cpp
     src/stream_processor.cpp
     src/monitor.cpp
@@ -62,6 +63,24 @@ add_executable(ab_dump
     src/rknn_image_enc.cc
     src/vlm_describer.cpp
     src/attr_head.cpp
+)
+
+# GENERATE 模式回调 logits 探针（融合裁判 logit 连续分可行性，12-29；板上停服务单跑）
+add_executable(fusion_logit_probe
+    tools/fusion_logit_probe.cpp
+    src/config.cpp
+    src/util.cpp
+    src/frame.cpp
+    src/rknn_image_enc.cc
+)
+
+# keep_history 两轮模式探针（描述轮+判定轮共享图像向量，见 tools 头注释）
+add_executable(keep_history_probe
+    tools/keep_history_probe.cpp
+    src/config.cpp
+    src/util.cpp
+    src/frame.cpp
+    src/rknn_image_enc.cc
 )
 
 find_package(Threads REQUIRED)
@@ -96,3 +115,5 @@ endfunction()
 configure_app_target(web_vllm_rknn)
 configure_app_target(bench_models)
 configure_app_target(ab_dump)
+configure_app_target(fusion_logit_probe)
+configure_app_target(keep_history_probe)

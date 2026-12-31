@@ -3,6 +3,7 @@
 // 属性线性头输出仅随描述展示，不参与规则匹配。
 #include "config.h"
 #include "frame.h"
+#include "fusion.h"
 #include "json_store.h"
 
 #include <map>
@@ -59,8 +60,14 @@ private:
         std::string text;                // 使描述阶段可以完全脱离 mu_ 跑
         std::string zh;
         std::vector<std::string> attrs;
+        // 融合裁判解析结果（fusion_on_ 时填充）：下标 i = 编号 i+1 的 verdict；
+        // text 已剥掉判定行，只留描述半段
+        std::vector<int> verdicts;
+        std::string raw;                 // VLM 原始输出（含判定行），留痕用
     };
-    DescResult describeImage(const ImageRGB & img, const std::string & prompt);
+    // fusion_ids：本次 prompt 内编号 1..N 对应的 rule id（可为空=不解析判定）
+    DescResult describeImage(const ImageRGB & img, const std::string & prompt,
+                             const std::vector<std::string> & fusion_ids);
 
     VlmDescriber * vlm_;
     TextEmbedder * emb_;
@@ -70,6 +77,12 @@ private:
     std::string base_prompt_, description_prompt_;
     int vlm_max_;
     double temp_, rep_;
+
+    // 融合裁判（fusion）：updateRules 时按启用规则渲染编号问题清单进 description_prompt_，
+    // match() 解析判定行后按四分区决策。mu_ 下读写。
+    bool fusion_on_ = false;
+    std::vector<std::string> fusion_rule_ids_;     // 编号 1..N → rule id
+    std::vector<std::string> fusion_rule_texts_;   // 编号 1..N → 问句（留痕用）
 
     std::vector<json> rules_;
     std::map<std::string, EmbMat> rule_emb_;

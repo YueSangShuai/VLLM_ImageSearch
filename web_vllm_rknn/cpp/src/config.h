@@ -31,6 +31,21 @@ struct Config {
     double vlm_temperature = 0.0;
     double vlm_repetition_penalty = 1.2;
 
+    // 「看图裁判」融合链路（fusion，见 fusion.h；离线 12-25/12-28 验证，接线 12-29）：
+    // 一次 VLM 推理同出「描述 + 逐条规则 数字:yes/no」，四分区三路信号合流。
+    // off=完全关闭（默认，行为与旧版一致）；shadow=融合照常跑但只留痕不改告警；
+    // active=按四分区调整告警（T2 抬核验阈 / T3 救回）。
+    std::string fusion_mode = "off";
+    double fusion_strong_thr = 0.7;           // VLM_FUSION_STRONG_THR：T3 强 yes 直接救回点
+    double fusion_weak_thr = 0.5;             // VLM_FUSION_WEAK_THR：弱 yes 下界（logit 版生效）
+    double fusion_weak_bge_support = 0.45;    // VLM_FUSION_WEAK_BGE_SUPPORT：弱 yes 需要的 BGE 背书
+    double fusion_t2_rerank_thr = 0.85;       // VLM_FUSION_T2_RERANK_THR：T2 抬升后的核验阈
+    int fusion_max_new_tokens = 170;          // VLM_FUSION_MAX_TOKENS：开启时生成的 token 预算
+    // VLM_FUSION_DESC_PROMPT：融合开启时替换 VLM_DESCRIPTION_PROMPT 的描述段（行人锚定+强时序，
+    // 129 张离线验证句式；线上通用句「详细描述这张图像，不用解释」在判定任务下毁格式遵循，P0 实锤）。
+    std::string fusion_desc_prompt;
+    bool fusionEnabled() const { return fusion_mode != "off"; }
+
     // 嵌入模型
     std::string bge_onnx_path;
     std::string bge_vocab_path;
